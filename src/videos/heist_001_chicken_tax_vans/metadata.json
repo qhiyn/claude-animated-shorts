@@ -1,0 +1,6 @@
+{
+  "id": "heist_001_chicken_tax_vans",
+  "topic": "Ford imported Transit Connect cargo vans from Turkey with temporary rear seats so they entered the US as passenger vehicles (2.5% duty) instead of cargo vehicles (25% 'chicken tax'), then stripped the seats at a Baltimore port facility; settled with DOJ for $365M in 2024, admitting no liability.",
+  "paradox_hook": "Ford shipped brand-new vans across an ocean, just so workers could rip their seats out.",
+  "status": "scripted"
+}
