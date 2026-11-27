@@ -5,7 +5,8 @@ import { BEATS, TOTAL, findWord, wordF } from "./beats";
 export { TOTAL, BEATS, findWord, wordF };
 
 export type V3 = [number, number, number];
-export type Light = "day" | "golden" | "night";
+/** "flashback" = beat 13 (1964): warm sepia light + grade, made by the world box */
+export type Light = "day" | "golden" | "night" | "flashback";
 
 // ---------------- the set: one connected harbour, so the camera can TRAVEL between places ----------------
 // Water is y = 0 for z < -6. The dock (concrete quay) is a slab at y = DOCK_Y covering z >= -6.
@@ -95,7 +96,7 @@ const NOTE: Record<number, [keyof typeof LOC, Who[], string]> = {
   13: ["CUSTOMS", ["chicken1964"], "Payoff: 1964 flashback card: a chicken in a crate behind a customs line (crossfade in)."],
   14: ["PILE", ["chicken"], "Twist: slow push-in on a single chicken standing on the seat pile; cut to black on the last word 'chicken'."],
 };
-export const SHOTS: ShotDef[] = BEATS.map((b) => ({ id: b.id, a: b.a, b: b.b, light: b.light, loc: NOTE[b.id][0], cast: NOTE[b.id][1], note: NOTE[b.id][2] }));
+export const SHOTS: ShotDef[] = BEATS.map((b) => ({ id: b.id, a: b.a, b: b.b, light: b.id === 13 ? "flashback" : b.light, loc: NOTE[b.id][0], cast: NOTE[b.id][1], note: NOTE[b.id][2] }));
 export const shotAt = (f: number) => SHOTS.find((s) => f >= s.a && f < s.b) ?? SHOTS[SHOTS.length - 1];
 
 // ---------------- story state (any box may read; only the coordinator edits) ----------------
