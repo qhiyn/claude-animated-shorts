@@ -1,0 +1,21 @@
+{
+  "name": "claude-animated-shorts",
+  "private": true,
+  "dependencies": {
+    "@react-three/fiber": "9.8.2",
+    "@react-three/postprocessing": "3.2.2",
+    "@remotion/cli": "4.0.547",
+    "@remotion/three": "4.0.547",
+    "postprocessing": "6.39.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.547",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.180.0",
+    "typescript": "5.9.3"
+  }
+}
