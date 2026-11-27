@@ -5,7 +5,7 @@
 // Cards, effects and blobs live on the NOINK layer so the world ink pass never outlines their quads.
 import * as THREE from "three";
 import {
-  Pen, bodyFront, bodySide, swingKid, soldier, townsfolk, OFFICER, KID, PARENT, fxNote, fxBurst, fxSplash, fxStars, fxCreak, fxRing, fxBlob, fxShadow, fxContact, fxPlank, fxDrum,
+  Pen, bodyFront, bodySide, swingKid, soldier, townsfolk, OFFICER, KID, PARENT, BROCK, BROCK_SEED, fxNote, fxBurst, fxSplash, fxStars, fxCreak, fxRing, fxBlob, fxShadow, fxContact, fxPlank, fxDrum,
   Outfit, Expr, FrontOpts, SideOpts,
 } from "./toon";
 import {
@@ -190,7 +190,7 @@ type Who = { i: number; o: Outfit; okey: string };
 const person = (cam: CamInfo, who: Who, x: number, y: number, z: number, view: { side: boolean; mirror: boolean }, fo: FrontOpts, so: SideOpts, scale = 1): Place & { tierKey: string } => {
   const d = cam.pos.distanceTo(tmp.set(x, y + 1.2, z)) / scale;
   const [w, h, k] = tier(d);
-  const mirror = view.side && view.mirror, light = light2D(cam, mirror), seed = seedOf(who.i);
+  const mirror = view.side && view.mirror, light = light2D(cam, mirror), seed = fo.seed ?? seedOf(who.i);
   const f2: FrontOpts = { ...fo, light, seed }, s2: SideOpts = { ...so, light, seed };
   const key = view.side ? `S|${who.okey}|${fkey(s2)}` : `F|${who.okey}|${fkey(f2)}`;
   return {
@@ -425,6 +425,33 @@ const park = (cam: CamInfo, t: number, out: Stage) => {
   blob(out, px, D0, pz);
 };
 
+// ---------------- Brock Margin (studio mascot) ----------------
+export type BrockPose = {
+  /** 0 = aviators down .. 1 = pushed up (animate over 6-10 f for the "You see..." gag; see brockShades) */
+  shades?: number; expr?: Expr; look?: number; facing?: -1 | 0 | 1;
+  /** phone 0 = glancing at it in front of the chest .. 1 = at the ear; omit for no phone */
+  phone?: number; pocket?: boolean; mode?: "stand" | "stroll" | "march"; tilt?: number; headTilt?: number;
+  /** walking direction on the ground (for front / side view choice); default toward -z like the column */
+  dir?: [number, number]; scale?: number;
+};
+/** the aviator push-up as a function of time: 0 before t0, eased to 1 over `frames` (default 8) */
+export const brockShades = (t: number, t0: number, frames = 8) => smooth((t - t0) * FPS / frames);
+/** place Brock as a lit card (front or side view by camera angle) with his contact shadow; blinks and idle sway from t */
+export const placeBrock = (cam: CamInfo, t: number, out: Stage, x: number, y: number, z: number, pose: BrockPose = {}) => {
+  const { shades = 0, expr = "neutral", look = 0, facing = 0, phone, pocket = true, mode = "stand", tilt = 0, headTilt = 0, dir = [0, -1], scale = 1 } = pose;
+  const phase = q(mode === "stand" ? (t * 0.35) % 1 : (t * 0.7) % 1, 60);
+  const blink = shades < 0.05 ? 0 : lidAt(t, 501);
+  const fo: FrontOpts = { mode, phase, expr, look, facing, blink, tilt, headTilt, shades: q(shades, 30), pocket, seed: BROCK_SEED,
+    prop: phone === undefined ? null : ["phone", q(phone, 30)] };
+  const view = mode === "stand" ? { side: false, mirror: false, fs: 1 } : viewOf(cam, x, z, dir[0], dir[1]);
+  const so: SideOpts = { mode: mode === "stand" ? "stand" : "march", phase, expr, blink, stomp: 0.55, stride: 0.875 * view.fs, shades: q(shades, 30), seed: BROCK_SEED };
+  out.places.push(person(cam, { i: 501, o: BROCK, okey: "brock" }, x, y, z, view, fo, so, scale));
+  blob(out, x, y, z, 1.05 * scale);
+};
+
+/** extra stage callbacks (a sandbox or a short can add cast to any shot without editing stage()) */
+export const STAGE_EXTRA: ((id: number, t: number, cam: CamInfo, out: Stage) => void)[] = [];
+
 /** everything with a face in shot `id` at time t */
 export const stage = (id: number, t: number, b: BridgeState, cam: CamInfo): Stage => {
   const out: Stage = { places: [], fx: [] };
@@ -449,6 +476,7 @@ export const stage = (id: number, t: number, b: BridgeState, cam: CamInfo): Stag
   }
   if (s.crowd === "tourists") tourists(cam, t, out);
   if (id === 12) park(cam, t, out);
+  for (const fn of STAGE_EXTRA) fn(id, t, cam, out);
   return out;
 };
 

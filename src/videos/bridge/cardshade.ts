@@ -17,7 +17,8 @@ export const TINT_K = 0.55;
 // Card zones in UV (v = 1 at the top of the 600 x 1000 design card): adult chin at y ~420 -> v .58, head centre
 // y ~309 -> v .69, head half height ~111 -> .11. Head half width ~118 units -> .2 of the card, torso ~89 -> .15.
 const CARD = /* glsl */ `
-vec3 tintK = mix( vec3( 1.0 ), uCharTint, uTintK );
+float wNight = smoothstep( 0.3, 0.7, uCharTint.b - uCharTint.r );                        // cool moonlight key (night preset)
+vec3 tintK = mix( vec3( 1.0 ), uCharTint, mix( uTintK, uTintKN, wNight ) );
 tintK /= pow( max( dot( tintK, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.2 ), uNorm );             // same face value day and golden
 vec3 outgoingLight = diffuseColor.rgb * tintK;
 #if NUM_DIR_LIGHTS > 0
@@ -34,7 +35,7 @@ vec3 outgoingLight = diffuseColor.rgb * tintK;
   vec3 sideK = mix( vec3( 1.0 ), uSideTint, dark * clamp( g / max( min( uGrad * uGradK, 0.4 ), 1e-3 ), 0.0, 1.5 ) * 0.5 );
   float top = 1.0 + 0.05 * clamp( ( vMapUv.y - 0.69 ) / 0.11, -1.0, 1.0 ) * clamp( dot( sunV, upV ) * 2.0, 0.0, 1.0 ) * head;
   float lift = 1.0 + 0.04 * smoothstep( 0.0, 0.9, t );
-  outgoingLight *= mix( uCharShade, 1.0, sunVis ) * ( 1.0 - g * dark ) * sideK * top * lift * uGain;
+  outgoingLight *= mix( uCharShade, 1.0, sunVis ) * ( 1.0 - g * dark ) * sideK * top * lift * mix( uGain, uGainN, wNight );
   #ifdef USE_MAP
   {
     // INNER warm rim, golden only: the outermost ~2 px (at 1080 wide) of the HEAD skin / TORSO silhouette on the
@@ -59,9 +60,14 @@ vec3 outgoingLight = diffuseColor.rgb * tintK;
 `;
 
 const DECL = "#include <common>\nuniform vec3 uCharTint; uniform float uCharShade; uniform float uGrad; uniform float uBodyGrad; uniform vec3 uSideTint;"
-  + " uniform float uGradK; uniform float uGradKB; uniform float uTintK; uniform float uNorm; uniform float uGain; uniform float uPx;";
+  + " uniform float uGradK; uniform float uGradKB; uniform float uTintK; uniform float uNorm; uniform float uGain; uniform float uPx;"
+  + " uniform float uTintKN; uniform float uGainN;";
 /** card-only constants (not per light): gradient share, tint share, overall gain (calibrated: faces ~.93 V) */
-export const CARD_K = { uGradK: { value: GRAD_K }, uGradKB: { value: GRAD_KB }, uTintK: { value: TINT_K }, uNorm: { value: 0.7 }, uGain: { value: 1.03 }, uPx: { value: 0.5 } }; // uPx = render height / 1920 (set per draw in cast.ts)
+/** night (blue-dominant uCharTint: b - r > 0.3..0.7) gets its own tint share and gain: faces must read bright and
+ *  scene-tinted under the moon (reference V ~.98, HSV sat ~.21), not grey-pink. Day and golden are unaffected (b - r < 0). */
+export const TINT_K_NIGHT = 0.8, GAIN_NIGHT = 1.7;
+export const CARD_K = { uGradK: { value: GRAD_K }, uGradKB: { value: GRAD_KB }, uTintK: { value: TINT_K }, uNorm: { value: 0.7 }, uGain: { value: 1.03 }, uPx: { value: 0.5 },
+  uTintKN: { value: TINT_K_NIGHT }, uGainN: { value: GAIN_NIGHT } }; // uPx = render height / 1920 (set per draw in cast.ts)
 
 /** MeshLambertMaterial -> lit card: no emissive, scene tint, bright floor, side gradient toward the sun. */
 export function cardShade(m: THREE.MeshLambertMaterial) {
@@ -73,7 +79,7 @@ export function cardShade(m: THREE.MeshLambertMaterial) {
       .replace("#include <lights_fragment_begin>", "float sunVis = 1.0;\n" + LFB)
       .replace("vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;", CARD);
   };
-  m.customProgramCacheKey = () => "card9";
+  m.customProgramCacheKey = () => "card10";
   return m;
 }
 
