@@ -65,7 +65,7 @@ export const heroVanAt = (f: number) => {
     door: f < s3.a ? u(0, 20) : 1,
     seat: f < s3.a + (s3.b - s3.a) * 0.5,
     belts: f < s4.a + (s4.b - s4.a) * 0.35,
-    panels: u(s4.a + (s4.b - s4.a) * 0.55, s4.a + (s4.b - s4.a) * 0.55 + 4),
+    panels: u(SLAM_PANEL() - 4, SLAM_PANEL()), // fully shut exactly on the audio slam ("metal")
   };
 };
 /** ramp van i (1..3) progress 0..1 down the ship ramp onto the quay during beat 2 (staggered) */
@@ -108,3 +108,12 @@ export const pileCount = (f: number) => {
 export const SHADES_UP_AT = () => findWord("You", 0, 9) - 2;
 /** the night grade starts exactly on "You" of "You see" */
 export const NIGHT_AT = () => findWord("You", 0, 9);
+
+// ---------------- sync points shared with the audio mix (shorts/<id>/audio/cues.md) ----------------
+/** metal panel slams over the rear window (beat 4): camera kick + panel snap + SFX slam all on this frame */
+export const SLAM_PANEL = () => findWord("metal", 0, 4);
+/** ledger slam on the desk (beat 12): camera kick + ledger fx + SFX slam all on this frame */
+export const SLAM_LEDGER = () => findWord("manipulation", 0, 12);
+/** the lone chicken cluck after the last word; picture holds until TOTAL */
+export const CLUCK_AT = () => WORDS_END() + 1;
+const WORDS_END = () => BEATS[BEATS.length - 1].b - 8;
