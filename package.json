@@ -1,10 +1,20 @@
 {
   "name": "claude-animated-shorts",
   "private": true,
+  "scripts": {
+    "studio": "scripts/with-tmp.sh remotion studio src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "compositions": "scripts/with-tmp.sh remotion compositions src/index.ts",
+    "render": "scripts/with-tmp.sh remotion render src/index.ts",
+    "stills": "scripts/with-tmp.sh node scripts/bridge-stills.mjs",
+    "clean-tmp": "scripts/clean-tmp.sh"
+  },
   "dependencies": {
     "@react-three/fiber": "9.8.2",
     "@react-three/postprocessing": "3.2.2",
+    "@remotion/bundler": "4.0.547",
     "@remotion/cli": "4.0.547",
+    "@remotion/renderer": "4.0.547",
     "@remotion/three": "4.0.547",
     "postprocessing": "6.39.6",
     "react": "19.3.1",

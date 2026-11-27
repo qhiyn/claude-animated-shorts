@@ -1,3 +1,4 @@
 node_modules/
 out/
+backup/
 .DS_Store

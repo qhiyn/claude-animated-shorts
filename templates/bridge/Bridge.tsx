@@ -49,6 +49,21 @@ const useKit = () => {
 const Inner: React.FC<{ id: number; kit: Kit }> = ({ id, kit }) => {
   const f = useCurrentFrame();
   const { camera, scene } = useThree();
+  const advance = useThree((s) => s.advance);
+  // First-frame guard: <ThreeCanvas> draws once when created, before the world and the composer are mounted, so the
+  // first frame of every render tab (every still) came out as the bare #cfe3f2 background. Hold the frame until
+  // three real draws of the finished scene have happened.
+  const [warm] = useState(() => delayRender("bridge first draw"));
+  useEffect(() => {
+    let n = 0, raf = 0, done = false;
+    const tick = () => {
+      advance(performance.now());
+      if (++n < 3) raf = requestAnimationFrame(tick);
+      else { done = true; continueRender(warm); }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); if (!done) continueRender(warm); };
+  }, [advance, warm]);
   const world = useMemo(() => new World(kit), [kit]);
   const target = useMemo(() => new THREE.Vector3(), []);
   const on = useMemo(toggles, []);
