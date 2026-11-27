@@ -83,7 +83,7 @@ only its own files:
 ## Voice
 ElevenLabs through the ElevenLabs MCP server (user scope, signed in; no API key in files). The **default narrator is in
 `shorts/voice_preset.json`**: Mark (voice_id `3jR9BuQAOPMWUjWpi0ll`) on `eleven_v4`, stability 0.35, a few audio tags,
-then post: cap pauses (silenceremove 0.15 s -> 0.08 s) and a pitch-preserving atempo to 3.7 words/s (max x1.15).
+then post: cap pauses (silenceremove 0.15 s -> 0.08 s) and a pitch-preserving atempo toward 3.7 words/s, capped at x1.15 (clarity first: the client rejected a x1.24 stretch).
 Word timings (`words.json`) are taken from the FINAL processed `voice.wav` (speech-to-text with word timestamps), never
 from the raw take, then hand-checked. Everything visual is timed to `words.json`. Mix: music +3 dB, SFX -6 dB, voice
 unchanged, about -14 LUFS.
