@@ -9,6 +9,7 @@ export const TONE = {
   uShadeLift: { value: new THREE.Vector3() }, uLambert: { value: 0.35 }, uSideK: { value: 0.84 }, uTerm: { value: 0.2 },
   uBounce: { value: new THREE.Vector3() }, // warm bounce on shaded faces turned to the camera (golden only; day = 0)
   uSat: { value: 1 }, // world albedo saturation around its luminance (characters are not twoTone, so unaffected)
+  uWinGlow: { value: 0 }, // > 0 in night: warm HDR glow on house window glass (#5761a8..#8d9cdb)
 };
 /** character-card uniforms (lighting.md 9.2 cardShade); world.ts keeps them in sync with LIGHTS for cardshade.ts */
 export const CHAR = {
@@ -37,22 +38,42 @@ const TWO_TONE = /* glsl */ `
   vec3 alb = max( mix( vec3( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), diffuseColor.rgb, uSat ), 0.0 );
   reflectedLight.directDiffuse = alb * ( mix( uShadeCol, lit, sunTerm ) * skyK + uBounce * facing * clamp( 1.0 - dot( geometryNormal, upV ), 0.0, 1.0 ) * ( 1.0 - sunTerm ) )
     + uShadeLift * LIFT_K * ( 1.0 - sunTerm );
+  if ( uWinGlow > 0.0 ) {
+    // Select facadeHD window glass (#5761a8..#8d9cdb and its white glints), excluding blue shutters/pennants (G > 1.45*R) and slate roofs (B < 1.32*G)
+    float isWin = step( 0.28, diffuseColor.b ) * step( diffuseColor.g * 1.32, diffuseColor.b )
+      * step( diffuseColor.r * 1.35, diffuseColor.b ) * step( diffuseColor.g, diffuseColor.r * 1.45 );
+    if ( isWin > 0.5 ) {
+      vec3 cell = floor( vec3( vToneWP.x * 0.45 + 0.25, vToneWP.y * 0.357, vToneWP.z * 0.45 + 0.25 ) );
+      float h = fract( sin( dot( cell, vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
+      if ( h > 0.35 ) {
+        float warmTone = fract( h * 13.37 );
+        vec3 glow = mix( vec3( 2.6, 1.65, 0.55 ), vec3( 3.1, 2.2, 0.95 ), warmTone ); // HDR > 1.0 for bloom (lighting.md 6: #f2d7a4/#e9bf8a)
+        reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, glow, uWinGlow );
+      }
+    }
+  }
   reflectedLight.indirectDiffuse = vec3( 0.0 );                               // hemisphere/fill no longer used here
 }
 #endif
 `;
-const DECL = "#include <common>\nuniform vec3 uLitCol; uniform vec3 uShadeCol; uniform vec3 uShadeLift; uniform float uLambert; uniform float uSideK; uniform float uTerm; uniform vec3 uBounce; uniform float uSat;";
+const DECL = "#include <common>\nuniform vec3 uLitCol; uniform vec3 uShadeCol; uniform vec3 uShadeLift; uniform float uLambert; uniform float uSideK; uniform float uTerm; uniform vec3 uBounce; uniform float uSat; uniform float uWinGlow;\nvarying vec3 vToneWP;";
 
 /** Lambert (or Phong: its specular term is kept, masked by the shadow) -> two-tone. Call once per material. */
 export function twoTone<T extends THREE.MeshLambertMaterial | THREE.MeshPhongMaterial>(m: T, liftK = 1): T {
+  const img = (m as THREE.MeshLambertMaterial).map?.image as { width?: number; height?: number } | undefined;
+  const allowWin = m.side === THREE.FrontSide && typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement
+    && !(img.width === img.height && ((img.width ?? 0) & ((img.width ?? 0) - 1)) === 0);
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, TONE);
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vToneWP;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvToneWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", DECL + `\n#define LIFT_K ${liftK.toFixed(3)}`)
+      .replace("#include <common>", DECL + `\n#define LIFT_K ${liftK.toFixed(3)}\n${allowWin ? "#define ALLOW_WIN 1" : ""}`)
       .replace("#include <lights_fragment_begin>", "float sunVis = 1.0;\n" + LFB)
-      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + TWO_TONE);
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + (allowWin ? TWO_TONE : TWO_TONE.replace("if ( uWinGlow > 0.0 )", "if ( false )")));
   };
-  m.customProgramCacheKey = () => "twoTone5_" + liftK.toFixed(3);
+  m.customProgramCacheKey = () => `twoTone6_${liftK.toFixed(3)}_${allowWin ? 1 : 0}`;
   return m;
 }
 

@@ -12,7 +12,8 @@ export type LightPreset = {
   sunCol: string; sunI: number; sky: string; ground: string; hemiI: number;         // three lights (unpatched mats only)
   bias: number; normalBias: number;
 };
-export const LIGHTS: Record<"day" | "golden", LightPreset> = {
+export type LightKey = "day" | "golden" | "night";
+export const LIGHTS: Record<LightKey, LightPreset> = {
   day: {
     az: 75, el: 48,
     lit: [1.58, 1.5, 1.33], shade: [0.3, 0.29, 0.36], lift: [0.05, 0.06, 0.11], lambert: 0.35, sideK: 0.84, term: 0.2,
@@ -31,6 +32,17 @@ export const LIGHTS: Record<"day" | "golden", LightPreset> = {
     sunCol: "#ffab5e", sunI: 5.5, sky: "#d8b0b8", ground: "#8a6a60", hemiI: 0.5,
     bias: -0.0006, normalBias: 0.03,
   },
+  // Night preset (lighting.md 2/5/6/7 + grade.md 2): moon top-left (n07), violet fog #877aea (n09),
+  // cool moonlight key #b1ace7/#edd9f7, violet-blue shade (non-ink p5 ~0.088, black pt ~9,10,38), bright faces (V ~.98, sat ~.21).
+  night: {
+    az: -5, el: 13,
+    lit: [0.46, 0.48, 1.05], shade: [0.13, 0.14, 0.42], lift: [0.022, 0.024, 0.085], lambert: 0.35, sideK: 0.82, term: 0.14,
+    charTint: [0.18, 0.22, 1.0], charShade: 0.82, charGrad: 0.07, bodyGrad: 0.22, sideTint: [0.76, 0.74, 0.98],
+    blob: [0.55, 0.52, 0.78], actorShadow: true,
+    top: "#0c1456", hor: "#766ce0", skyCurve: [0.0, 0.55, 0.8], fog: "#877aea", fogNear: 40, fogFar: 520, sunDisc: "#bdd4f7",
+    sunCol: "#b1ace7", sunI: 2.2, sky: "#5856c8", ground: "#1b1d54", hemiI: 0.45,
+    bias: -0.00045, normalBias: 0.025,
+  },
 };
 
 /** world-only look per light (sky stops by elevation in degrees, river colours, cloud palette). All colours are
@@ -42,7 +54,7 @@ export type WorldLook = {
   sat: number;                                                // shade.ts uSat: world albedo saturation (1 = as painted)
   cloud: { lit: string; mid: string; shade: string };
 };
-export const LOOK: Record<"day" | "golden", WorldLook> = {
+export const LOOK: Record<LightKey, WorldLook> = {
   day: {
     // depth.md 2.2: horizon #9fb6e6 just above the skyline, upper sky #5e93d9 at ~20 deg (grade: frame top #5997e2)
     sky: { c: ["#b8d0ec", "#9cbfea", "#6a9fe0", "#4f8cdb", "#3373cc"], e: [0, 3, 8, 16, 40] },
@@ -59,5 +71,13 @@ export const LOOK: Record<"day" | "golden", WorldLook> = {
     cloud: { lit: "#ffd2a8", mid: "#f2a08f", shade: "#a98fc4" },
     bounce: [0.04, 0.02, 0.0],
     sat: 1.1,
+  },
+  night: {
+    // lighting.md 2/6 (n09 violet fog #877aea; ref frames top #0a175d..#243584, low #1838b5..#3c47c0)
+    sky: { c: ["#766ce0", "#4f4ec4", "#2b32a2", "#17207c", "#0c1456"], e: [0, 4, 10, 20, 40] },
+    water: { near: "#15266e", mid: "#2443a0", far: "#5054c4", crest: "#8aa0f4", trough: "#0d164a", glint: "#e2ecff", shade: [0.38, 0.42, 0.78] },
+    cloud: { lit: "#8f94d8", mid: "#5c5fa8", shade: "#343774" },
+    bounce: [0.02, 0.02, 0.08],
+    sat: 0.75,
   },
 };
