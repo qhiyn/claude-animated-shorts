@@ -25,9 +25,9 @@ Every line in the script maps to a fact here. Allegations stay attributed: Ford 
 |---|---|---|---|
 | Hook | Ford shipped brand-new vans across an ocean, just so workers could rip their seats out. | Slow push-in on a white van on a dock; a worker unbolts a seat; Brock watches, smirking (`smile`, shades down). | day |
 | Setting | It's 2009. The vans are built in Turkey, and every single one lands in Baltimore with a back seat and seat belts. | Cargo ship glides in; camera travels along the ship to the ramp, vans roll off. | day |
-| Escalation 1 | Then they drive to a port facility, and the back seats come right back out. | Worker lifts a seat out; Brock nods approvingly. | day |
-| Escalation 2 | The belts come out. The back windows get covered with metal. | Belt snips; a metal panel slaps over a window (impact kick). | day |
-| Escalation 3 | Tens of thousands of vans, year after year. | Pull-up to a dock covered in identical white vans, a pile of seats growing beside them. | day |
+| Escalation 1 | Then they drive to a port facility, where workers pull the back seats right back out. | Worker lifts a seat out; Brock nods approvingly. | day |
+| Escalation 2 | They take the seat belts too, and cover the back windows with metal. | Belt snips; a metal panel slaps over a window (impact kick). | day |
+| Escalation 3 | Ford does this to tens of thousands of vans, year after year. | Pull-up to a dock covered in identical white vans, a pile of seats growing beside them. | day |
 | Joke | Imagine being a car seat whose entire career is one boat ride. | Close-up: a lone seat on the pile, a tiny sad face card (fx). | day |
 | Allegation | The government says those seats were never intended to carry a single passenger. | Brock leans back, `laugh`. | golden |
 | Mystery | Wait. Why pay to put seats in, just to pay again to take them out? | Brock `stern` to camera; light drops toward dusk. | golden |

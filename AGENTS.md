@@ -81,6 +81,9 @@ only its own files:
 - Final export: `--scale 1.3333` (1440x2560), `--codec h264 --crf 16`, then mux the audio with `-map 0:v:0 -map 1:a:0`.
 
 ## Voice
-ElevenLabs text-to-speech. The key comes from the environment variable `ELEVENLABS_API_KEY`; never write it into a file
-or commit it. Use the endpoint that returns character timestamps and convert them to `words.json`, then hand-fix the word
-times. Everything visual is timed to `words.json`. Mix: music +3 dB, SFX -6 dB, voice unchanged, about -14 LUFS.
+ElevenLabs through the ElevenLabs MCP server (user scope, signed in; no API key in files). The **default narrator is in
+`shorts/voice_preset.json`**: Mark (voice_id `3jR9BuQAOPMWUjWpi0ll`) on `eleven_v4`, stability 0.35, a few audio tags,
+then post: cap pauses (silenceremove 0.15 s -> 0.08 s) and a pitch-preserving atempo to 3.7 words/s (max x1.15).
+Word timings (`words.json`) are taken from the FINAL processed `voice.wav` (speech-to-text with word timestamps), never
+from the raw take, then hand-checked. Everything visual is timed to `words.json`. Mix: music +3 dB, SFX -6 dB, voice
+unchanged, about -14 LUFS.

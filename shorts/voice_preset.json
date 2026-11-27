@@ -1,0 +1,18 @@
+{
+  "name": "studio-default-narrator",
+  "approved": "2026-11-28 (client picked sample r2_5_mark-dynamic_eleven-v4_final)",
+  "elevenlabs": {
+    "voice_name": "Mark - Dynamic and Emotional",
+    "voice_id": "3jR9BuQAOPMWUjWpi0ll",
+    "model_id": "eleven_v4",
+    "voice_settings": { "stability": 0.35 },
+    "notes": "eleven_v4 exposes only stability and similarity (similarity left at default). No speed parameter on v4.",
+    "audio_tags": "At most one tag per 2-3 sentences, only where a human narrator changes tone, e.g. [deadpan] before 'Wait.', [sarcastic] on a punchline. Never on fact lines."
+  },
+  "post": {
+    "1_pause_cap": "ffmpeg -af silenceremove=stop_periods=-1:stop_duration=0.15:stop_threshold=-40dB:stop_silence=0.08",
+    "2_tempo": "ffmpeg -af atempo=F with F = min(3.7 / words_per_second_after_step_1, 1.15) (pitch-preserving)",
+    "3_format": "48 kHz mono WAV for the mix (voice.wav)",
+    "target_words_per_second": 3.7
+  }
+}
