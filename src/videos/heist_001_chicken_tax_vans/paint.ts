@@ -822,36 +822,51 @@ export const corrugatedHD = (key: string, col: string) => ctex("corr_" + key, 51
 
 /** Clean painted white cargo van body sheet-metal (no logos, no text, soft brushed paint variation). */
 export const vanBodyHD = () => ctex("vanBodyHD", 512, 512, (g, r) => {
-  g.fillStyle = "#eef0f3"; g.fillRect(0, 0, 512, 512);
+  // clean, very slightly warm white: the violet shade term already cools it, a blue-grey albedo read lavender (#b9a8ca)
+  g.fillStyle = "#f7f4ee"; g.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 18; i++) {
     const light = r() > 0.5;
-    blotch(g, U(r, 0, 512), U(r, 0, 512), U(r, 50, 140), 1.3, light ? "255,255,255" : "195,202,214", 0.07);
+    blotch(g, U(r, 0, 512), U(r, 0, 512), U(r, 50, 140), 1.3, light ? "255,255,255" : "222,216,206", 0.06);
   }
 });
 
-/** Rear bench seat woven automotive fabric with stitched rib lines (mid-tone slate-grey so golden/night stay legible). */
-export const seatFabricHD = () => ctex("seatFabricHD2", 256, 256, (g, r) => {
-  g.fillStyle = "#7a8498"; g.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 32) {
-    g.fillStyle = "rgba(48,54,68,0.34)"; g.fillRect(0, y, 256, 3);
-    g.fillStyle = "rgba(215,225,242,0.20)"; g.fillRect(0, y + 3, 256, 3);
+/** Van rear-bench upholstery: dark navy woven fabric (#2b3550) with LIGHT piping around every panel edge (each cushion /
+ *  backrest / headrest face maps 0..1, so the border becomes piping on all edges), a stitched inner seam and two pleat
+ *  channels. Dark value + light piping keeps the seats readable against the lavender quay in day and golden light. */
+export const seatFabricHD = () => ctex("seatFabricNavy", 256, 256, (g, r) => {
+  g.fillStyle = "#273859"; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1400; i++) { // woven fleck
+    g.fillStyle = r() < 0.5 ? "rgba(120,140,196,0.16)" : "rgba(14,18,34,0.22)";
+    g.fillRect(U(r, 0, 256), U(r, 0, 256), 2, 1);
   }
-  for (let i = 0; i < 600; i++) {
-    g.fillStyle = r() < 0.5 ? "rgba(255,255,255,0.08)" : "rgba(40,46,60,0.10)";
-    g.fillRect(U(r, 0, 256), U(r, 0, 256), 2, 2);
+  for (const y of [96, 160]) { // pleat channels: dark crease with a lit lip under it
+    g.fillStyle = "rgba(12,16,30,0.55)"; g.fillRect(0, y - 3, 256, 5);
+    g.fillStyle = "rgba(150,166,214,0.30)"; g.fillRect(0, y + 2, 256, 3);
   }
+  g.strokeStyle = "rgba(196,206,232,0.55)"; g.setLineDash([7, 6]); g.lineWidth = 2.5; g.strokeRect(30, 30, 196, 196); // stitching
+  g.setLineDash([]);
+  g.strokeStyle = "#a9badf"; g.lineWidth = 13; g.strokeRect(6.5, 6.5, 243, 243); // piping
+  g.strokeStyle = "rgba(20,24,40,0.6)"; g.lineWidth = 3; g.strokeRect(14.5, 14.5, 227, 227); // piping shadow seam
 });
 
-/** Stamped sheet-metal window blanking panel with dark rubber gasket frame & subtle embossed ribs. */
-export const vanPanelHD = () => ctex("vanPanelHD", 256, 192, (g) => {
-  g.fillStyle = "#eef1f5"; g.fillRect(0, 0, 256, 192);
-  g.strokeStyle = "#3f4654"; g.lineWidth = 12; g.strokeRect(6, 6, 244, 180);
-  g.strokeStyle = "rgba(130,142,162,0.45)"; g.lineWidth = 3; g.strokeRect(22, 22, 212, 148);
-  g.fillStyle = "rgba(180,190,208,0.28)"; g.fillRect(36, 46, 184, 18); g.fillRect(36, 128, 184, 18);
-  for (const [rx, ry] of [[16, 16], [240, 16], [16, 176], [240, 176]]) {
-    g.fillStyle = "#565f70"; g.beginPath(); g.arc(rx, ry, 3.2, 0, TAU); g.fill();
+/** Bare galvanised steel window blanking panel: mid grey (clearly darker than the white van body, so the beat-4 slam
+ *  reads), brushed streaks, black rubber gasket and a riveted border. */
+export const vanPanelHD = () => ctex("vanPanelHD", 256, 192, (g, r) => {
+  g.fillStyle = "#7d848f"; g.fillRect(0, 0, 256, 192);
+  for (let i = 0; i < 70; i++) { // brushed streaks
+    g.fillStyle = r() < 0.5 ? "rgba(214,222,232,0.10)" : "rgba(40,46,56,0.10)";
+    g.fillRect(0, U(r, 0, 192), 256, U(r, 1, 3));
   }
+  g.fillStyle = "rgba(160,170,184,0.30)"; g.fillRect(40, 50, 176, 14); g.fillRect(40, 128, 176, 14); // pressed ribs (lit)
+  g.fillStyle = "rgba(38,42,52,0.35)"; g.fillRect(40, 64, 176, 4); g.fillRect(40, 142, 176, 4);
+  g.strokeStyle = "#22262f"; g.lineWidth = 12; g.strokeRect(6, 6, 244, 180); // rubber gasket
+  for (let x = 22; x <= 234; x += 26) for (const y of [20, 172]) rivet(g, x, y);
+  for (let y = 46; y <= 146; y += 25) for (const x of [20, 236]) rivet(g, x, y);
 });
+const rivet = (g: G, x: number, y: number) => {
+  g.fillStyle = "#3a404c"; g.beginPath(); g.arc(x + 0.8, y + 0.8, 3.6, 0, TAU); g.fill();
+  g.fillStyle = "#c3cad4"; g.beginPath(); g.arc(x - 0.6, y - 0.6, 2.4, 0, TAU); g.fill();
+};
 
 /** Diagonal hazard stripes (e.g. customs barrier arm, dock edge warning curbs). */
 export const hazardHD = (key = "barrier", colA = "#d84438", colB = "#f0ede6") => ctex("haz_" + key, 512, 128, (g) => {
@@ -864,6 +879,24 @@ export const hazardHD = (key = "barrier", colA = "#d84438", colB = "#f0ede6") =>
 });
 
 /** Warm oak/walnut wood for customs office desk & pallets. */
+/** Faded mint-painted crate planks with worn edges showing pale wood. Light + cool albedo: under the blue night key a
+ *  warm pine multiplied to near black (Y' ~.02 at 1468); this keeps plank seams readable in day and night. Dark seams
+ *  every 128 px (4 planks per tile) with a lit lower lip. */
+export const crateWoodHD = () => ctex("crateWoodHD", 512, 512, (g, r) => {
+  g.fillStyle = "#a6d3c6"; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 22; i++) { // brush streaks along the grain
+    grain(g, r, 512, U(r, 0, 512), U(r, 0, 512), U(r, 180, 480), U(r, 2, 6), U(r, 1.2, 2.6),
+      r() < 0.4 ? "rgba(236,250,244,0.30)" : "rgba(60,104,96,0.20)");
+  }
+  for (let i = 0; i < 40; i++) { // paint worn through to pale wood
+    blotch(g, U(r, 0, 512), U(r, 0, 512), U(r, 8, 26), 2.4, "226,196,150", 0.55);
+  }
+  for (let y = 0; y < 512; y += 128) {
+    g.fillStyle = "rgba(34,62,66,0.8)"; g.fillRect(0, y, 512, 6);
+    g.fillStyle = "rgba(240,255,250,0.40)"; g.fillRect(0, y + 6, 512, 3);
+  }
+});
+
 export const deskWoodHD = () => ctex("deskWoodHD", 512, 512, (g, r) => {
   g.fillStyle = "#a87448"; g.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 24; i++) {

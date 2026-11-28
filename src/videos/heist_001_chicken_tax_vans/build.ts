@@ -5,9 +5,10 @@
 // messy 40-seat pile, customs booth + barrier arm, and customs desk.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { DOCK_Y, LOC, PortSet, VanHandle } from "./layout";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { DOCK_Y, LOC, PILE_R, PILE_TOP_Y, PortSet, VanHandle } from "./layout";
 import {
-  asphaltHD, concreteHD, corrugatedHD, ctex, deskWoodHD, hazardHD, hullPlateHD,
+  asphaltHD, concreteHD, corrugatedHD, crateWoodHD, ctex, deskWoodHD, hazardHD, hullPlateHD,
   rep, rng, seatFabricHD, vanBodyHD, vanPanelHD,
 } from "./paint";
 import { twoTone } from "./shade";
@@ -48,11 +49,14 @@ const toLambert = (m: THREE.Material) => {
   let l = lamOf.get(m.uuid);
   if (!l) {
     const s = m as THREE.MeshStandardMaterial;
-    const isWood = m.name === "fgCratePlanks" || m.name === "fgPalletWood";
-    const isDarkWood = m.name === "fgCrateFrame" || m.name === "fgPalletDark";
+    const isWood = m.name === "fgPalletWood";
+    const isDarkWood = m.name === "fgPalletDark";
+    // crate: mint-painted planks + cream frame (r1 deskWood read as a black block at night, Y' ~.05 at 1367/1468)
+    const isCrate = m.name === "fgCratePlanks", isCrateFrame = m.name === "fgCrateFrame";
     l = twoTone(new THREE.MeshLambertMaterial({
-      color: isWood ? new THREE.Color("#e8c8a2") : isDarkWood ? new THREE.Color("#c89e72") : (s.color?.clone() ?? new THREE.Color("#ffffff")),
-      map: (isWood || isDarkWood) ? deskWoodHD() : (s.map ?? null),
+      color: isWood ? new THREE.Color("#e8c8a2") : isDarkWood ? new THREE.Color("#c89e72") : isCrate ? new THREE.Color("#ffffff")
+        : isCrateFrame ? new THREE.Color("#f2ead8") : (s.color?.clone() ?? new THREE.Color("#ffffff")),
+      map: (isWood || isDarkWood) ? deskWoodHD() : (isCrate || isCrateFrame) ? crateWoodHD() : (s.map ?? null),
       side: s.side,
       alphaTest: s.alphaTest,
     }));
@@ -180,40 +184,54 @@ const glowWinTex = () => ctex("portGlowWin", 256, 192, (g) => {
   g.strokeStyle = "rgba(46,52,68,0.65)"; g.lineWidth = 6; g.strokeRect(3, 3, 250, 186);
 });
 
-// ---------------- rear bench seat (shared between vans and LOC.PILE) ----------------
+// ---------------- rear bench seat (ONE model shared by every van and LOC.PILE) ----------------
+// 3-place van rear bench: 3 upholstered seat cushions + 3 backrest panels (tilted back) + 3 headrests on chrome posts,
+// navy fabric with light piping on every panel edge (seatFabricHD), steel legs/rails/hinge brackets underneath.
+// Local frame: origin on the floor under the seat centre, +z = the front (knees side), 1.33 m wide, 1.0 m tall.
+/** seat-cushion top surface above the seat origin (the beat-14 chicken stands on this of the pile's crown seat) */
+export const SEAT_TOP = 0.30;
+/** [w, h, d, cx, cy, cz, tiltX, roundRadius, fabric?] */
+type SeatPart = [number, number, number, number, number, number, number, number, boolean];
+const SEAT_PARTS: SeatPart[] = (() => {
+  const P: SeatPart[] = [];
+  const BACK_TILT = -0.14;
+  for (const sx of [-0.445, 0, 0.445]) {
+    P.push([0.43, 0.15, 0.49, sx, 0.225, 0.025, 0, 0.05, true]);           // seat cushion
+    P.push([0.43, 0.50, 0.14, sx, 0.55, -0.17, BACK_TILT, 0.05, true]);     // backrest panel
+    P.push([0.27, 0.15, 0.10, sx, 0.935, -0.225, BACK_TILT, 0.045, true]);  // headrest
+    for (const px of [-0.065, 0.065]) P.push([0.022, 0.11, 0.022, sx + px, 0.815, -0.215, BACK_TILT, 0, false]); // posts
+  }
+  for (const z of [-0.17, 0.17]) P.push([1.24, 0.04, 0.04, 0, 0.13, z, 0, 0, false]);          // front/rear rails
+  for (const x of [-0.56, 0.56]) {
+    P.push([0.04, 0.04, 0.38, x, 0.13, 0, 0, 0, false]);                                     // side rails
+    for (const z of [-0.17, 0.17]) {
+      P.push([0.04, 0.13, 0.04, x, 0.065, z, 0, 0, false]);                                  // legs
+      P.push([0.11, 0.016, 0.11, x, 0.008, z, 0, 0, false]);                                 // floor feet
+    }
+  }
+  for (const x of [-0.675, 0.675]) P.push([0.022, 0.17, 0.11, x, 0.31, -0.16, 0, 0, false]); // backrest hinge brackets
+  return P;
+})();
+const partMatrix = (p: SeatPart) =>
+  new THREE.Matrix4().compose(V(p[3], p[4], p[5]), new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), p[6]), V(1, 1, 1));
+
 type SeatCache = { cushion: THREE.BufferGeometry; frame: THREE.BufferGeometry; cushionMat: THREE.Material; frameMat: THREE.Material };
 let seatCache: SeatCache | null = null;
 const getSeatCache = (): SeatCache => {
   if (seatCache) return seatCache;
   const cParts: THREE.BufferGeometry[] = [];
   const fParts: THREE.BufferGeometry[] = [];
-  const addBox = (arr: THREE.BufferGeometry[], x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, rx = 0) => {
-    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
-    if (rx) g.rotateX(rx);
-    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    arr.push(g);
-  };
-  // Seat cushion pan + backrest + bolsters + 2 headrests (total ~1.34 m wide, 0.56 m deep, 0.90 m tall from base)
-  addBox(cParts, -0.66, 0.66, 0.14, 0.28, -0.24, 0.25);                  // seat base cushion
-  addBox(cParts, -0.66, -0.44, 0.26, 0.31, -0.22, 0.23);                 // left thigh bolster
-  addBox(cParts, 0.44, 0.66, 0.26, 0.31, -0.22, 0.23);                   // right thigh bolster
-  addBox(cParts, -0.64, 0.64, 0.26, 0.76, -0.24, -0.09, -0.14);          // angled backrest
-  for (const hx of [-0.36, 0.36]) {
-    addBox(cParts, hx - 0.14, hx + 0.14, 0.77, 0.94, -0.26, -0.14, -0.08); // headrests
-    for (const px of [-0.055, 0.055])
-      fParts.push(new THREE.CylinderGeometry(0.012, 0.012, 0.10, 6).translate(hx + px, 0.74, -0.19));
+  for (const p of SEAT_PARTS) {
+    const g = p[7] > 0 ? new RoundedBoxGeometry(p[0], p[1], p[2], 2, p[7]) : new THREE.BoxGeometry(p[0], p[1], p[2]);
+    g.applyMatrix4(partMatrix(p));
+    (p[8] ? cParts : fParts).push(g);
   }
-  // Tubular steel mounting legs / brackets underneath
-  for (const lx of [-0.52, 0, 0.52]) {
-    addBox(fParts, lx - 0.025, lx + 0.025, 0.0, 0.15, -0.20, 0.20);
-  }
-  addBox(fParts, -0.62, 0.62, 0.11, 0.15, -0.21, -0.16);
-  addBox(fParts, -0.62, 0.62, 0.11, 0.15, 0.16, 0.21);
   seatCache = {
     cushion: mergeSafe(cParts),
     frame: mergeSafe(fParts),
-    cushionMat: lam("seatFabric", () => ({ map: seatFabricHD() })),
-    frameMat: phong("seatSteel", () => ({ color: "#687080", specular: "#98a0ae", shininess: 35 })),
+    // own twoTone with a low shade lift: the full additive lift turns any dark albedo lavender (r1: #593d87 on a #695393 quay)
+    cushionMat: (() => { const m = twoTone(new THREE.MeshLambertMaterial({ map: seatFabricHD() }), 0.35); m.name = "seatFabricNavy"; return m; })(),
+    frameMat: phong("seatSteel", () => ({ color: "#9aa3b2", specular: "#d8dee8", shininess: 40 })),
   };
   return seatCache;
 };
@@ -228,6 +246,23 @@ const makeBenchSeat = () => {
   g.add(cm, fm);
   return g;
 };
+
+/** Solid sample points of the bench (seat-local, ~11 cm grid through every part) used to settle seats on the pile. */
+const seatSamples = (() => {
+  let pts: THREE.Vector3[] | null = null;
+  return () => {
+    if (pts) return pts;
+    pts = [];
+    for (const p of SEAT_PARTS) {
+      const m = partMatrix(p);
+      const n = (s: number) => Math.max(2, Math.ceil(s / 0.11) + 1);
+      const [nx, ny, nz] = [n(p[0]), n(p[1]), n(p[2])];
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++)
+        pts.push(V((i / (nx - 1) - 0.5) * p[0], (j / (ny - 1) - 0.5) * p[1], (k / (nz - 1) - 0.5) * p[2]).applyMatrix4(m));
+    }
+    return pts;
+  };
+})();
 
 // ---------------- generic small white cargo van (no logo, no badge, no text) ----------------
 type VanCache = {
@@ -703,7 +738,7 @@ const buildShed = (b: Batch, bulbs: THREE.Mesh[], root: THREE.Group) => {
   const wallM = lam("shedWall", () => ({ map: rep(corrugatedHD("shedWall", "#8a95a6"), 4, 1.2) }));
   const yellowM = lam("shedYellow", () => ({ color: "#dfa32e" }));
   const redM = lam("toolRed", () => ({ color: "#c94638" }));
-  const panelBlankM = lam("vanPanel", () => ({ color: "#e0e5ec" }));
+  const panelBlankM = lam("shedPanelBlank", () => ({ color: "#e0e5ec" })); // own key: "vanPanel" here hid the van panel texture
   const floorM = lam("bayPad", () => ({ map: rep(concreteHD("bayConcrete"), 3.5, 2.8) }));
 
   // Bay pad + hazard entrance stripes
@@ -759,52 +794,143 @@ const buildShed = (b: Batch, bulbs: THREE.Mesh[], root: THREE.Group) => {
   }
 };
 
+// ---------------- seat pile: 40 benches settled into a heap inside the layout envelope ----------------
+// Envelope (layout.ts): every seat inside PILE_R of LOC.PILE; the crown seat (index 39) sits upright over LOC.PILE facing
+// the camera side (-z) with its cushion top exactly at PILE_TOP_Y (the beat-14 chicken stands on it). Seats are dropped one
+// by one onto a height field (settled, not floating); the reveal order of setCount = the drop order, so the heap grows bottom-up.
+type SeatPose = { pos: THREE.Vector3; quat: THREE.Quaternion };
+const PILE_TOP = PILE_TOP_Y - DOCK_Y;
+const yawQ = (a: number) => new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), a);
+/** crown seat: upright, facing -z, cushion centre right over LOC.PILE at PILE_TOP_Y */
+const PILE_CROWN: SeatPose = { pos: V(0, PILE_TOP - SEAT_TOP, 0.025), quat: yawQ(Math.PI) };
+/** beat-6 hero seat: upright, facing the camera (-z), front-right of the heap with a clear view of its backrest */
+export const PILE_HERO_SEAT = { index: 3, x: 0.42, z: -1.0 };
+const PALLETS: [number, number, number, number][] = [[-1.6, -0.1, -0.75, 0.75], [0.1, 1.6, -0.75, 0.75]];
+const PALLET_H = 0.12;
+
+export const pileLayout = (seed = 40) => {
+  const C = 0.08, O = 2.0, N = Math.round((2 * O) / C);
+  const H = new Float32Array(N * N);
+  const cell = (x: number, z: number) => {
+    const i = Math.floor((x + O) / C), k = Math.floor((z + O) / C);
+    return i < 0 || k < 0 || i >= N || k >= N ? -1 : i * N + k;
+  };
+  for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
+    const x = -O + (i + 0.5) * C, z = -O + (k + 0.5) * C;
+    if (PALLETS.some(([x0, x1, z0, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1)) H[i * N + k] = PALLET_H;
+  }
+  const crownLegY = PILE_CROWN.pos.y;
+  const limit = (x: number, z: number, cap: number) => {
+    const r = Math.hypot(x, z);
+    if (r > PILE_R - 0.02) return -1;
+    if (Math.abs(x) < 0.74 && z > -0.30 && z < 0.36) return crownLegY + 0.02;      // under the crown seat
+    if (z > -0.20 && z < 0.75 && Math.abs(x) < 0.8) return crownLegY + 0.25;       // behind/around the crown, stays below its backrest
+    if (x > PILE_HERO_SEAT.x - 0.8 && x < PILE_HERO_SEAT.x + 0.8 && z < PILE_HERO_SEAT.z - 0.30) return -1; // hero seat's front kept clear
+    return cap * (1.45 - 0.32 * Math.max(0, r - 0.8));
+  };
+  const pts = seatSamples();
+  const r = rng(seed);
+  const U = (a: number, b: number) => a + (b - a) * r();
+  const rot = pts.map(() => V(0, 0, 0));
+  const need = new Float32Array(pts.length);
+  /** Settle one bench at (x, z) with rotation quat. It sits as high as it would rest cleanly on the heap, but never above
+   *  the envelope: when the envelope caps it lower, it nests into the benches below (that overlap hides inside the heap;
+   *  40 full-size benches cannot fill a 1.8 m x 1.6 m envelope without it). */
+  const fit = (quat: THREE.Quaternion, x: number, z: number, cap: number | null) => {
+    let sumY = 0, yClean = -Infinity, yMax = Infinity;
+    for (let n = 0; n < pts.length; n++) {
+      const q = rot[n].copy(pts[n]).applyQuaternion(quat);
+      const c = cell(x + q.x, z + q.z);
+      if (c < 0) return null;
+      need[n] = H[c] - q.y;
+      yClean = Math.max(yClean, need[n]);
+      sumY += q.y;
+      if (cap !== null) {
+        const lim = limit(x + q.x, z + q.z, cap);
+        if (lim < 0) return null;
+        yMax = Math.min(yMax, lim - q.y);
+      }
+    }
+    const y = Math.min(yClean - 0.02, yMax);
+    let buried = 0;
+    for (let n = 0; n < pts.length; n++) if (need[n] > y + 0.04) buried++;
+    const low = new Map<number, number>();
+    for (const q of rot) {
+      const c = cell(x + q.x, z + q.z);
+      low.set(c, Math.min(low.get(c) ?? Infinity, y + q.y));
+    }
+    let gap = 0;
+    for (const [c, v] of low) gap += Math.max(0, v - H[c]);
+    return { y, gap: gap / low.size, cy: y + sumY / pts.length, buried: buried / pts.length };
+  };
+  const drop = (pose: SeatPose) => {
+    for (const p of pts) {
+      const q = p.clone().applyQuaternion(pose.quat).add(pose.pos);
+      const c = cell(q.x, q.z);
+      if (c >= 0) H[c] = Math.max(H[c], q.y);
+    }
+  };
+  const poses: SeatPose[] = [], nests: number[] = [];
+  for (let i = 0; i < 39; i++) {
+    if (i === PILE_HERO_SEAT.index) {
+      const quat = yawQ(Math.PI + 0.06), { x, z } = PILE_HERO_SEAT;
+      const f = fit(quat, x, z, null)!;
+      const pose = { pos: V(x, f.y, z), quat };
+      poses.push(pose); nests.push(1); drop(pose); continue;
+    }
+    let bur = 0;
+    const tr = i < 15 ? 1.05 : i < 28 ? 0.7 : 0.3;
+    let best: { pose: SeatPose; s: number } | null = null;
+    const cap = 0.5 + 0.5 * Math.min(1, i / 30); // the envelope opens upward as the pile grows -> visible growth 0..40
+    for (let t = 0; t < 240; t++) {
+      const a = U(0, Math.PI * 2), rr = Math.max(0, tr + U(-0.3, 0.3));
+      const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+      const fam = r();
+      const [rx, rz] =
+        fam < 0.44 ? [U(-0.12, 0.12), U(-0.12, 0.12)]                         // upright
+        : fam < 0.74 ? [-Math.PI / 2 + U(-0.3, 0.2), U(-0.15, 0.15)]          // on its back, cushion front up
+        : fam < 0.92 ? [U(-0.95, -0.45), U(-0.15, 0.15)]                      // tipped back, leaning
+        : [U(-0.2, 0.2), (r() < 0.5 ? -1 : 1) * U(1.2, 1.45)];               // on its side
+      const yaw = r() < 0.7 ? Math.atan2(x, z) + U(-0.5, 0.5) : U(0, Math.PI * 2); // mostly fronts facing out
+      const quat = yawQ(yaw).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)));
+      const f = fit(quat, x, z, cap);
+      if (!f || f.buried > 0.75) continue;
+      const s = f.cy + 1.4 * f.gap + 1.5 * f.buried + 0.5 * Math.abs(rr - tr) + U(0, 0.05);
+      if (!best || s < best.s) { best = { pose: { pos: V(x, f.y, z), quat }, s }; bur = f.buried; }
+    }
+    if (best) nests.push(+bur.toFixed(2));
+    if (!best) { const pose = { pos: V(0, -5, 0), quat: yawQ(0) }; poses.push(pose); nests.push(0); continue; }
+    poses.push(best.pose); drop(best.pose);
+  }
+  // crown: report how well it is supported (legs rest on the heap within a few cm)
+  const crownFit = fit(PILE_CROWN.quat, PILE_CROWN.pos.x, PILE_CROWN.pos.z, null)!;
+  poses.push(PILE_CROWN);
+  return { poses, nests, crownRestY: crownFit.y + 0.02, crownY: PILE_CROWN.pos.y, crownGap: crownFit.gap, heights: H, N, C, O };
+};
+
 const buildSeatPile = () => {
   const pileRoot = new THREE.Group();
-  pileRoot.position.set(...LOC.PILE); // [-4, DOCK_Y, 16]
+  pileRoot.position.set(...LOC.PILE);
   const b = new Batch();
   const woodM = lam("palletWood", () => ({ map: deskWoodHD() }));
   const hazM = lam("pileMark", () => ({ color: "#dfb040" }));
-  // Two low wooden pallets at the base of the pile
-  for (const px of [-0.85, 0.85]) {
-    b.add(boxGeo(V(px - 0.75, 0, -0.75), V(px + 0.75, 0.12, 0.75), 1.5), woodM);
+  for (const [x0, x1, z0, z1] of PALLETS) b.add(boxGeo(V(x0, 0, z0), V(x1, PALLET_H, z1), 1.5), woodM);
+  // painted yellow keep-out ring on the quay just outside the envelope (16 dashes)
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    b.add(boxGeo(V(-0.16, 0.004, -0.06), V(0.16, 0.012, 0.06)), hazM,
+      new THREE.Matrix4().compose(V(Math.cos(a) * (PILE_R + 0.12), 0, Math.sin(a) * (PILE_R + 0.12)), yawQ(-a + Math.PI / 2), V(1, 1, 1)));
   }
-  b.add(boxGeo(V(-2.0, 0.004, -1.8), V(2.0, 0.012, -1.68)), hazM);
-  b.add(boxGeo(V(-2.0, 0.004, 1.68), V(2.0, 0.012, 1.8)), hazM);
   b.build(pileRoot);
 
-  // 40 seats stacked messily in 4 tiers + 1 prominent hero seat on top (index 39)
-  const seats: THREE.Group[] = [];
-  const r = rng(404);
-  const U = (a: number, c: number) => a + (c - a) * r();
-  const tiers: [number, number, number, number][] = [
-    [14, 0.13, 0.65, 1.45], // tier 0: base ring (0..13)
-    [12, 0.68, 0.35, 1.05], // tier 1 (14..25)
-    [9, 1.24, 0.18, 0.72],  // tier 2 (26..34)
-    [4, 1.72, 0.10, 0.40],  // tier 3 (35..38)
-  ];
-  let idx = 0;
-  for (const [cnt, yBase, rMin, rMax] of tiers) {
-    for (let i = 0; i < cnt; i++) {
-      const seat = makeBenchSeat();
-      const ang = (i / cnt) * Math.PI * 2 + U(-0.35, 0.35);
-      const rad = U(rMin, rMax);
-      seat.position.set(Math.cos(ang) * rad, yBase + U(-0.04, 0.10), Math.sin(ang) * rad);
-      seat.rotation.set(U(-0.32, 0.32), U(0, Math.PI * 2), U(-0.28, 0.28));
-      seat.visible = false;
-      pileRoot.add(seat);
-      seats.push(seat);
-      idx++;
-    }
-  }
-  // 40th seat (index 39): hero crown seat facing -z camera cleanly for Beat 6 (sad face) & Beat 14 (chicken)
-  const topSeat = makeBenchSeat();
-  topSeat.position.set(0, 2.08, -0.10);
-  topSeat.rotation.set(-0.12, Math.PI + 0.15, 0.05);
-  topSeat.visible = false;
-  pileRoot.add(topSeat);
-  seats.push(topSeat);
-
+  const seats = pileLayout().poses.map((p) => {
+    const s = makeBenchSeat();
+    s.position.copy(p.pos);
+    s.quaternion.copy(p.quat);
+    s.visible = false;
+    pileRoot.add(s);
+    return s;
+  });
   return {
     root: pileRoot,
     setCount(n: number) {
