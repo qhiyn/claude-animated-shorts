@@ -718,3 +718,159 @@ export const chainHD = () => ctex("chainHD", 256, 1024, (g) => {
   }
 });
 
+// ---------------- heist_001 port, ship, container, van & prop textures ----------------
+
+/** Concrete quay slabs: 1024 px = 4 m (2x2 m slabs), warm-neutral concrete with oil/water stains and dark expansion seams. */
+export const concreteHD = (key = "concreteHD") => ctex(key, 1024, 1024, (g, r) => {
+  const S = 1024, N = 2, P = S / N, J = 8;
+  g.fillStyle = "#56514a"; g.fillRect(0, 0, S, S);
+  const cols = ["#c4bdb0", "#bcb5a7", "#cbc4b8", "#b4ada0"];
+  for (let row = 0; row < N; row++) for (let col = 0; col < N; col++) {
+    const X = col * P + J / 2, Y = row * P + J / 2, W = P - J, H = P - J;
+    g.fillStyle = jit(r, pick(r, cols), 0.06, 4, 0.1);
+    g.fillRect(X, Y, W, H);
+    g.fillStyle = "rgba(255,250,240,0.16)"; g.fillRect(X, Y, W, 5); g.fillRect(X, Y, 5, H);
+    g.fillStyle = "rgba(55,48,42,0.16)"; g.fillRect(X, Y + H - 5, W, 5); g.fillRect(X + W - 5, Y, 5, H);
+  }
+  for (let i = 0; i < 24; i++) { // damp, tire-scuff & oil blotches
+    const x = U(r, 0, S), y = U(r, 0, S), rad = U(r, 45, 150), dark = r() < 0.72;
+    wrap2(S, S, x, y, rad * 1.4, (xx, yy) => blotch(g, xx, yy, rad, U(r, 1.0, 1.8), dark ? "72,64,56" : "245,240,228", dark ? U(r, 0.06, 0.14) : 0.08));
+  }
+  for (let i = 0; i < 6; i++) { // hairline shrinkage cracks
+    let x = U(r, 40, S - 40), y = U(r, 40, S - 40);
+    g.strokeStyle = "rgba(75,68,62,0.45)"; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 6; k++) { x += U(r, -28, 28); y += U(r, -28, 28); g.lineTo(x, y); }
+    g.stroke();
+  }
+  for (let i = 0; i < 220; i++) {
+    const x = U(r, 0, S), y = U(r, 0, S), s = U(r, 1.2, 2.8);
+    g.fillStyle = r() < 0.6 ? "rgba(85,78,70,0.32)" : "rgba(248,242,230,0.3)";
+    g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill();
+  }
+});
+
+/** Port road / yard asphalt: 1024 px = 6 m, mid slate-charcoal (never crushed black), aggregate & tar cracks. */
+export const asphaltHD = () => ctex("asphaltHD", 1024, 1024, (g, r) => {
+  const S = 1024;
+  g.fillStyle = "#5c626e"; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 28; i++) {
+    const x = U(r, 0, S), y = U(r, 0, S), rad = U(r, 60, 190), dark = r() < 0.55;
+    wrap2(S, S, x, y, rad * 1.5, (xx, yy) => blotch(g, xx, yy, rad, U(r, 1.1, 2.0), dark ? "56,60,72" : "130,136,150", U(r, 0.08, 0.16)));
+  }
+  for (let i = 0; i < 6; i++) { // subtle tar-sealed seams (soft so they don't read as ink squiggles)
+    let x = U(r, 0, S), y = U(r, 0, S);
+    g.strokeStyle = "rgba(58,62,74,0.22)"; g.lineWidth = 3.5; g.lineCap = "round"; g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 7; k++) { x += U(r, -40, 40); y += U(r, -30, 30); g.lineTo(x, y); }
+    g.stroke();
+  }
+  for (let i = 0; i < 1800; i++) {
+    const x = U(r, 0, S), y = U(r, 0, S), s = U(r, 0.9, 2.1);
+    g.fillStyle = r() < 0.5 ? "rgba(155,162,175,0.22)" : "rgba(48,52,62,0.28)";
+    g.fillRect(x, y, s, s);
+  }
+});
+
+/** Welded steel ship hull plates: 1024 px = 8 m x 4 m, plate-to-plate value jitter, dark weld seams & rust streaks. */
+export const hullPlateHD = (key: string, baseHex: string, rust = true) => ctex("hull_" + key, 1024, 1024, (g, r) => {
+  const S = 1024, ROWS = 8, COLS = 4, RH = S / ROWS, CW = S / COLS;
+  g.fillStyle = "#353944"; g.fillRect(0, 0, S, S);
+  for (let row = 0; row < ROWS; row++) {
+    const ox = (row % 2) * (CW * 0.5);
+    for (let col = -1; col <= COLS; col++) {
+      const x = col * CW + ox, y = row * RH;
+      g.fillStyle = jit(r, baseHex, 0.08, 4, 0.1);
+      g.fillRect(x + 2, y + 2, CW - 4, RH - 4);
+      g.fillStyle = "rgba(255,245,235,0.09)"; g.fillRect(x + 2, y + 2, CW - 4, 4);
+      g.fillStyle = "rgba(28,24,34,0.22)"; g.fillRect(x + 2, y + RH - 5, CW - 4, 3);
+      for (let k = 0; k < 6; k++) { // subtle rivet/weld ticks along vertical seam
+        g.fillStyle = "rgba(28,24,36,0.35)";
+        g.beginPath(); g.arc(x + 6, y + 14 + k * 18, 1.8, 0, TAU); g.fill();
+      }
+    }
+  }
+  if (rust) {
+    for (let i = 0; i < 24; i++) {
+      const x = U(r, 0, S), y = Math.floor(r() * ROWS) * RH + 2, w = U(r, 10, 32), h = U(r, 45, 160);
+      const gr = g.createLinearGradient(0, y, 0, y + h);
+      gr.addColorStop(0, "rgba(155,74,38,0.48)"); gr.addColorStop(0.5, "rgba(135,62,32,0.24)"); gr.addColorStop(1, "rgba(135,62,32,0)");
+      wrapX(S, x, w, (xx) => { g.fillStyle = gr; g.fillRect(xx, y, w, h); });
+    }
+    for (let i = 0; i < 14; i++) {
+      const x = U(r, 0, S), y = U(r, 0, S), rad = U(r, 35, 100);
+      wrap2(S, S, x, y, rad * 1.4, (xx, yy) => blotch(g, xx, yy, rad, 1.4, "148,72,38", U(r, 0.08, 0.16)));
+    }
+  }
+});
+
+/** Corrugated steel sheet for shipping containers and industrial shed cladding (512 px = 2 m). */
+export const corrugatedHD = (key: string, col: string) => ctex("corr_" + key, 512, 512, (g, r) => {
+  const S = 512, W = 32, base = new THREE.Color(col);
+  const lit = "#" + base.clone().offsetHSL(0, 0, 0.07).getHexString();
+  const dark = "#" + base.clone().offsetHSL(0, 0.03, -0.10).getHexString();
+  g.fillStyle = col; g.fillRect(0, 0, S, S);
+  for (let x = 0; x < S; x += W) {
+    const gr = g.createLinearGradient(x, 0, x + W, 0);
+    gr.addColorStop(0, dark); gr.addColorStop(0.25, lit); gr.addColorStop(0.55, col); gr.addColorStop(0.85, dark); gr.addColorStop(1, "#333742");
+    g.fillStyle = gr; g.fillRect(x, 0, W, S);
+  }
+  g.fillStyle = "rgba(38,34,44,0.32)"; g.fillRect(0, 0, S, 10); g.fillRect(0, S - 10, S, 10);
+  for (let i = 0; i < 10; i++) {
+    const x = U(r, 0, S), y = U(r, 0, S), rad = U(r, 30, 85);
+    wrap2(S, S, x, y, rad, (xx, yy) => blotch(g, xx, yy, rad, 1.0, r() < 0.6 ? "125,70,45" : "255,245,230", U(r, 0.05, 0.12)));
+  }
+});
+
+/** Clean painted white cargo van body sheet-metal (no logos, no text, soft brushed paint variation). */
+export const vanBodyHD = () => ctex("vanBodyHD", 512, 512, (g, r) => {
+  g.fillStyle = "#eef0f3"; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 18; i++) {
+    const light = r() > 0.5;
+    blotch(g, U(r, 0, 512), U(r, 0, 512), U(r, 50, 140), 1.3, light ? "255,255,255" : "195,202,214", 0.07);
+  }
+});
+
+/** Rear bench seat woven automotive fabric with stitched rib lines (mid-tone slate-grey so golden/night stay legible). */
+export const seatFabricHD = () => ctex("seatFabricHD2", 256, 256, (g, r) => {
+  g.fillStyle = "#7a8498"; g.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 32) {
+    g.fillStyle = "rgba(48,54,68,0.34)"; g.fillRect(0, y, 256, 3);
+    g.fillStyle = "rgba(215,225,242,0.20)"; g.fillRect(0, y + 3, 256, 3);
+  }
+  for (let i = 0; i < 600; i++) {
+    g.fillStyle = r() < 0.5 ? "rgba(255,255,255,0.08)" : "rgba(40,46,60,0.10)";
+    g.fillRect(U(r, 0, 256), U(r, 0, 256), 2, 2);
+  }
+});
+
+/** Stamped sheet-metal window blanking panel with dark rubber gasket frame & subtle embossed ribs. */
+export const vanPanelHD = () => ctex("vanPanelHD", 256, 192, (g) => {
+  g.fillStyle = "#eef1f5"; g.fillRect(0, 0, 256, 192);
+  g.strokeStyle = "#3f4654"; g.lineWidth = 12; g.strokeRect(6, 6, 244, 180);
+  g.strokeStyle = "rgba(130,142,162,0.45)"; g.lineWidth = 3; g.strokeRect(22, 22, 212, 148);
+  g.fillStyle = "rgba(180,190,208,0.28)"; g.fillRect(36, 46, 184, 18); g.fillRect(36, 128, 184, 18);
+  for (const [rx, ry] of [[16, 16], [240, 16], [16, 176], [240, 176]]) {
+    g.fillStyle = "#565f70"; g.beginPath(); g.arc(rx, ry, 3.2, 0, TAU); g.fill();
+  }
+});
+
+/** Diagonal hazard stripes (e.g. customs barrier arm, dock edge warning curbs). */
+export const hazardHD = (key = "barrier", colA = "#d84438", colB = "#f0ede6") => ctex("haz_" + key, 512, 128, (g) => {
+  g.fillStyle = colB; g.fillRect(0, 0, 512, 128);
+  g.fillStyle = colA;
+  for (let x = -128; x < 640; x += 64) {
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 32, 0); g.lineTo(x + 96, 128); g.lineTo(x + 64, 128); g.closePath(); g.fill();
+  }
+  g.fillStyle = "rgba(40,34,46,0.22)"; g.fillRect(0, 0, 512, 4); g.fillRect(0, 124, 512, 4);
+});
+
+/** Warm oak/walnut wood for customs office desk & pallets. */
+export const deskWoodHD = () => ctex("deskWoodHD", 512, 512, (g, r) => {
+  g.fillStyle = "#a87448"; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 24; i++) {
+    grain(g, r, 512, U(r, 0, 512), U(r, 0, 512), U(r, 180, 480), U(r, 2, 6), U(r, 1.5, 3.2),
+      r() < 0.25 ? "rgba(255,230,195,0.16)" : "rgba(75,42,20,0.22)");
+  }
+  g.strokeStyle = "rgba(55,32,16,0.45)"; g.lineWidth = 4; g.strokeRect(2, 2, 508, 508);
+});
+
+

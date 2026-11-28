@@ -5,11 +5,11 @@
 import * as THREE from "three";
 
 export const TONE = {
-  uLitCol: { value: new THREE.Vector3(1.5, 1.44, 1.32) }, uShadeCol: { value: new THREE.Vector3(0.6, 0.58, 0.86) },
+  uLitCol: { value: new THREE.Vector3(1.46, 1.39, 1.24) }, uShadeCol: { value: new THREE.Vector3(0.35, 0.34, 0.43) },
   uShadeLift: { value: new THREE.Vector3() }, uLambert: { value: 0.35 }, uSideK: { value: 0.84 }, uTerm: { value: 0.2 },
-  uBounce: { value: new THREE.Vector3() }, // warm bounce on shaded faces turned to the camera (golden only; day = 0)
+  uBounce: { value: new THREE.Vector3() }, // warm bounce on shaded faces turned to the camera (golden/flashback; day = 0)
   uSat: { value: 1 }, // world albedo saturation around its luminance (characters are not twoTone, so unaffected)
-  uWinGlow: { value: 0 }, // > 0 in night: warm HDR glow on house window glass (#5761a8..#8d9cdb)
+  uWinGlow: { value: 0 }, // > 0 in night: warm sodium/incandescent HDR glow on painted window glass (#5761a8..#8d9cdb)
 };
 /** character-card uniforms (lighting.md 9.2 cardShade); world.ts keeps them in sync with LIGHTS for cardshade.ts */
 export const CHAR = {
@@ -39,15 +39,15 @@ const TWO_TONE = /* glsl */ `
   reflectedLight.directDiffuse = alb * ( mix( uShadeCol, lit, sunTerm ) * skyK + uBounce * facing * clamp( 1.0 - dot( geometryNormal, upV ), 0.0, 1.0 ) * ( 1.0 - sunTerm ) )
     + uShadeLift * LIFT_K * ( 1.0 - sunTerm );
   if ( uWinGlow > 0.0 ) {
-    // Select facadeHD window glass (#5761a8..#8d9cdb and its white glints), excluding blue shutters/pennants (G > 1.45*R) and slate roofs (B < 1.32*G)
+    // Select painted window glass (#5761a8..#8d9cdb and glints), excluding blue paint (G > 1.45*R) and dark slate (B < 1.32*G)
     float isWin = step( 0.28, diffuseColor.b ) * step( diffuseColor.g * 1.32, diffuseColor.b )
       * step( diffuseColor.r * 1.35, diffuseColor.b ) * step( diffuseColor.g, diffuseColor.r * 1.45 );
     if ( isWin > 0.5 ) {
       vec3 cell = floor( vec3( vToneWP.x * 0.45 + 0.25, vToneWP.y * 0.357, vToneWP.z * 0.45 + 0.25 ) );
       float h = fract( sin( dot( cell, vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
-      if ( h > 0.35 ) {
+      if ( h > 0.30 ) {
         float warmTone = fract( h * 13.37 );
-        vec3 glow = mix( vec3( 2.6, 1.65, 0.55 ), vec3( 3.1, 2.2, 0.95 ), warmTone ); // HDR > 1.0 for bloom (lighting.md 6: #f2d7a4/#e9bf8a)
+        vec3 glow = mix( vec3( 2.8, 1.7, 0.52 ), vec3( 3.2, 2.25, 0.95 ), warmTone ); // HDR > 1.0 for sodium/amber window bloom
         reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, glow, uWinGlow );
       }
     }
@@ -80,7 +80,7 @@ export function twoTone<T extends THREE.MeshLambertMaterial | THREE.MeshPhongMat
 // ---------------- tone-map inversion ----------------
 // The composer ends in PBR-Neutral tone mapping, so a colour written to the scene buffer is NOT what lands on screen
 // (toe: -0.04 linear offset, shoulder above 0.76). Self-lit things whose on-screen colour is a measured target (sky,
-// fog, river) are written as untone(target): the linear value that the Neutral curve maps onto the target.
+// fog, water) are written as untone(target): the linear value that the Neutral curve maps onto the target.
 const neutral = (c: number[]) => {
   const x = Math.min(c[0], c[1], c[2]), off = x < 0.08 ? x - 6.25 * x * x : 0.04;
   const v = c.map((k) => k - off), peak = Math.max(v[0], v[1], v[2]), S = 0.76;

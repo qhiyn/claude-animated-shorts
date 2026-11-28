@@ -1,11 +1,3 @@
-// "The Bridge That Fell for a Song": our original 67 s short in the flat-characters-in-a-3D-toon-world style.
-// One three.js world (world.ts) posed per frame from the story timeline (story.ts). Post chain (look-match pass):
-//   InkPass (world ink lines, own pass) -> lens blur pre + main (thin-lens DOF per shot from dofAt) ->
-//   [bloom (emissive only) + NEUTRAL tone mapping + colour grade] (one merged EffectPass), MSAA 4.
-// Ink runs before the DOF so lines blur with what they belong to; bloom after the DOF so glows defocus with their
-// source; the grade is display-referred, so it comes after tone mapping. Every pixel-sized parameter is specified at
-// 1080x1920 and scaled with the output size, so stills at --scale 0.5 and the 1440x2560 final match.
-// Place changes crossfade by stacking a second canvas for the fade frames; the hook ends on a 4-frame white flash.
 import React, { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
 import { AbsoluteFill, continueRender, delayRender, getInputProps, useCurrentFrame } from "remotion";
@@ -19,6 +11,8 @@ import { LensBlur, GrainEffect } from "./lensblur";
 import { GradeEffect, GRADES, GRADE_STRENGTH, gradeFor } from "./grade";
 import { Kit } from "./build";
 import { TOTAL, FLASH_AT, SHOTS, layersAt, dofAt } from "./story";
+
+import { WORDS } from "./beats";
 
 export const BRIDGE_FRAMES = TOTAL;
 
@@ -120,12 +114,12 @@ const ShotView: React.FC<{ id: number; kit: Kit; alpha: number }> = ({ id, kit, 
 export const BridgeShort: React.FC = () => {
   const f = useCurrentFrame();
   const kit = useKit();
+  if (f >= WORDS[216].fe) return <AbsoluteFill style={{ background: "#000" }} />;
+  if (f >= FLASH_AT && f < FLASH_AT + 4) return <AbsoluteFill style={{ background: "#fff" }} />;
   if (!kit) return null;
-  const flash = f >= FLASH_AT && f < FLASH_AT + 4 ? [1, 0.75, 0.45, 0.2][f - FLASH_AT] : 0;
   return (
     <AbsoluteFill style={{ background: "#cfe3f2" }}>
       {layersAt(f).map((l, i) => <ShotView key={i ? "over" : "base"} id={l.id} kit={kit} alpha={l.alpha} />)}
-      {flash > 0 && <AbsoluteFill style={{ background: "#ffffff", opacity: flash }} />}
     </AbsoluteFill>
   );
 };

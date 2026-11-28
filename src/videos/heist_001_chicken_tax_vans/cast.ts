@@ -1,20 +1,22 @@
-// Our cast as lit flat sprites in the 3D world. Each frame every character asks for a drawing (a key + a draw call);
-// the pool keeps one canvas per distinct drawing, so soldiers marching in step share canvases (7 head shapes x 4
-// outfits). Characters are yaw-only billboards shaded by cardShade() (scene tint, bright floor, side gradient toward
-// the sun, painted crescent in the drawing); standing ones get a soft multiply contact blob. Effects are unlit cards.
-// Cards, effects and blobs live on the NOINK layer so the world ink pass never outlines their quads.
+// heist_001 cast as lit flat sprites in the 3D harbour. Each frame every character asks for a drawing (a key + a draw
+// call); the pool keeps one canvas per distinct drawing. Characters are yaw-only billboards shaded by cardShade()
+// (scene tint, bright floor, side gradient toward the sun, painted crescent in the drawing); standing ones get a soft
+// multiply contact blob. Effects are unlit cards. Cards, effects and blobs live on the NOINK layer so the world ink
+// pass never outlines their quads.
+// Contract (BRIEF.md): stage(id, f, cam) with the ABSOLUTE frame f; who is on stage per beat follows layout SHOTS[].cast.
+// Every action is timed to the voice through findWord() / SHOTS / the sync points in layout.ts; no typed frame numbers.
 import * as THREE from "three";
 import {
-  Pen, bodyFront, bodySide, swingKid, soldier, townsfolk, OFFICER, KID, PARENT, BROCK, BROCK_SEED, fxNote, fxBurst, fxSplash, fxStars, fxCreak, fxRing, fxBlob, fxShadow, fxContact, fxPlank, fxDrum,
-  Outfit, Expr, FrontOpts, SideOpts,
+  Pen, bodyFront, bodySide, chicken, BROCK, BROCK_SEED, PAJAMAS, WORKERS, CUSTOMS, fxShadow, fxContact, fxBurst, fxSadFace,
+  fxTag, fxStamp, fxCash, fxFlashback, fxLedger, Outfit, Expr, FrontOpts, SideOpts,
 } from "./toon";
-import {
-  FPS, D0, FILES, ROW_GAP, COUNT, PARK, SHOTS, SNAP, DROP0, DROP1, DROP_H, V3, front, marchPhase, stomp, deckY, dropW, dropU, shapeZ,
-  smooth, clamp01, BridgeState,
-} from "./story";
-import { LIGHTS } from "./lights";
+import { SHOTS, LOC, DOCK_Y, V3, Light, findWord, SHADES_UP_AT, SLAM_PANEL, SLAM_LEDGER, CLUCK_AT } from "./layout";
 import { NOINK } from "./ink";
 import { cardShade, blobMaterial, CARD_K } from "./cardshade";
+
+export const FPS = 30;
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const smooth = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u); };
 
 // ---------------- canvas pool ----------------
 type Entry = { cv: HTMLCanvasElement; tex: THREE.CanvasTexture; w: number; h: number };
@@ -59,14 +61,13 @@ export class Pool {
 // ---------------- sprite meshes ----------------
 const blank = (() => { const c = document.createElement("canvas"); c.width = c.height = 2; return new THREE.CanvasTexture(c); })();
 export const SU = 0.00216; // metres per design unit: 1000 units = 2.16 m
-export const SU_SWING = 2.3 / 1830; // swing canvas: rope of 1830 units = 2.3 m
 const BODY = (() => { const g = new THREE.PlaneGeometry(600 * SU, 1000 * SU); g.translate(0, (975 - 500) * SU, 0); return g; })();
 const CARD = new THREE.PlaneGeometry(1, 1);
 /** world roots that hold actors (to find the scene's sun when world.ts does not pass it) */
 const ROOTS = new Set<THREE.Object3D>();
 
 /** lit flat character: cardShade() material, receives shadows (dims to the bright floor only), casts its silhouette
- *  when world.ts says so (golden). Drawn after the contact blobs (renderOrder 1). */
+ *  when world.ts says so (golden / night). Drawn after the contact blobs (renderOrder 1). */
 export class Actor {
   mesh: THREE.Mesh; mat: THREE.MeshLambertMaterial; dmat: THREE.MeshDepthMaterial; r: Req | null = null;
   constructor(parent: THREE.Object3D, geo: THREE.BufferGeometry = BODY) {
@@ -89,7 +90,7 @@ export class Fx {
   mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; soft: THREE.MeshBasicMaterial; blob: THREE.MeshBasicMaterial; r: Req | null = null;
   constructor(parent: THREE.Object3D) {
     this.mat = new THREE.MeshBasicMaterial({ map: blank, alphaTest: 0.5, side: THREE.DoubleSide });
-    this.mat.alphaToCoverage = false; // A2C + MSAA left 1 px sky-depth seams on blurred far cards (POST)
+    this.mat.alphaToCoverage = false;
     this.soft = new THREE.MeshBasicMaterial({ map: blank, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     this.blob = blobMaterial(blank);
     this.mesh = new THREE.Mesh(CARD, this.mat);
@@ -112,28 +113,65 @@ export class Fx {
 // ---------------- placements ----------------
 export type Place = {
   key: string; draw: (p: Pen) => void; x: number; y: number; z: number;
-  scale?: number; mirror?: boolean; yaw?: number; geo?: "body" | "swing"; roll?: number; size?: [number, number, number];
+  scale?: number; mirror?: boolean; yaw?: number; geo?: "body"; roll?: number; size?: [number, number, number];
 };
+/** unlit effect card. flat = lying on the ground plane; rot = roll about the view axis (or about y when flat) */
 export type FxPlace = { key: string; cw: number; ch: number; draw: (p: Pen) => void; x: number; y: number; z: number; w: number; h: number; flat?: boolean; rot?: number; soft?: boolean };
 /** sun = world direction TOWARD the sun (optional: when absent the scene's shadow-casting light is used) */
 export type CamInfo = { pos: THREE.Vector3; right: THREE.Vector3; sun?: THREE.Vector3 };
+export type Stage = { places: Place[]; fx: FxPlace[] };
 
 const hh = (i: number, s = 0) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
 const q = (v: number, n = 120) => Math.round(v * n) / n;
-const SOLDIER = [0, 1, 2, 3].map((v) => soldier(v));
-const BARE = [0, 1, 2, 3].map((v) => soldier(v, { hat: null }));
-const FOLK = [0, 1, 2, 3, 4, 5].map((v) => townsfolk(v));
-const vOf = (i: number) => (i * 7 + (i >> 2)) % 4;
-/** head-shape seed: 7 shapes, so marching soldiers in step still share canvases */
-const seedOf = (i: number) => ((i * 5 + 3) % 7) + 1;
 /** drawing resolution by distance: [canvas w, h, scale from the 600 x 1000 design]; sized for the 1440 x 2560 final */
 const tier = (d: number): [number, number, number] =>
   d < 3.2 ? [1800, 3000, 3.0] : d < 6.5 ? [1080, 1800, 1.8] : d < 16 ? [480, 800, 0.8] : [240, 400, 0.4];
 
+// ---------------- anchors (exported so world / cam can frame and align props; metres, y up) ----------------
+const add = (a: V3, x: number, y: number, z: number): V3 => [a[0] + x, a[1] + y, a[2] + z];
+/** ASSUMED hero-van geometry (mat box to confirm): van centred on HERO_VAN, length along x with the nose toward -x,
+ *  1.9 m wide; the sliding side door opening (1.1 m) on the -z face is centred here (ground level). */
+export const HERO_DOOR: V3 = add(LOC.HERO_VAN, -0.3, 0, -0.95);
+/** rear side window of the hero van that the metal panel slaps over (beat 4), centre of the glass */
+export const HERO_REAR_WIN: V3 = add(LOC.HERO_VAN, 1.45, 1.3, -0.97);
+/** inspected van at the customs gate (beat 10), centre, nose toward +x (the gate); world/mat place a van here */
+export const INSPECT_VAN: V3 = add(LOC.CUSTOMS, -4.5, 0, -0.2);
+/** height of the seat pile's top surface at full count (the beat-14 chicken stands here); world/mat build to it */
+export const PILE_TOP_Y = DOCK_Y + 1.45;
+/** desk top height at LOC.DESK (cash + ledger sit on it) */
+export const DESK_TOP_Y = DOCK_Y + 0.78;
+export const SPOT = {
+  /** beat 1/3/4: worker at the rear edge of the side door, working into the van */
+  door: add(HERO_DOOR, 0.78, 0, -0.32),
+  /** beat 1: Brock in the foreground, camera side of the van */
+  brockVan: add(HERO_DOOR, -0.95, 0, -3.6),
+  /** beat 3: Brock watching from the bay floor */
+  brockBay: add(HERO_DOOR, -2.3, 0, -2.4),
+  /** beat 4: worker pressing the panel over the rear window */
+  panel: add(HERO_REAR_WIN, 0.1, -1.3, -0.52),
+  /** beat 2: marshal at the ramp foot, and a walker on the quay */
+  marshal: add(LOC.RAMP, 4.2, 0, 4.0),
+  walker: add(LOC.RAMP, -3.5, 0, 6.5),
+  /** beats 7-9: Brock beside the pile (camera side) */
+  brockPile: add(LOC.PILE, 1.55, 0, -1.7),
+  /** beat 6: the seat with the sad face: centre of its backrest, facing -z */
+  sad: add(LOC.PILE, 0.3, 1.0, -0.95),
+  /** beat 10: officer at the inspected van's rear side window */
+  officerVan: add(INSPECT_VAN, -0.9, 0, -1.5),
+  /** beat 11: Brock in front of the booth */
+  brockGate: add(LOC.CUSTOMS, -1.8, 0, -2.4),
+  /** beat 12: officer behind the desk, Brock in front of it */
+  officerDesk: add(LOC.DESK, 0.45, 0, 0.7),
+  brockDesk: add(LOC.DESK, -1.15, 0, -0.8),
+  /** beat 13: the sepia flashback card (centre), beat 14: the chicken's feet */
+  flashback: add(LOC.CUSTOMS, 0, 1.75, -2.6),
+  chicken: [LOC.PILE[0], PILE_TOP_Y, LOC.PILE[2]] as V3,
+};
+
 // ---------------- light ----------------
 const SUN = new THREE.Vector3(0.5, 0.75, -0.4).normalize();
 const tmp = new THREE.Vector3();
-let LNAME: "day" | "golden" | "night" = "day";
+let LNAME: Light = "day";
 const sunOf = (root: THREE.Object3D) => {
   let s: THREE.DirectionalLight | null = null;
   root.traverse((o) => { if (!s && o instanceof THREE.DirectionalLight && o.castShadow) s = o; });
@@ -157,26 +195,24 @@ const light2D = (cam: CamInfo, mirror: boolean) => {
   const sx = SUN.dot(cam.right) * (mirror ? -1 : 1), sy = -SUN.y;
   return Math.round(Math.atan2(sy, sx) / (Math.PI / 4)) * (Math.PI / 4);
 };
-
-/** front / side view and mirroring for someone at (x, z) walking along (dx, dz); fs = foreshortening of the walk */
-const viewOf = (cam: CamInfo, x: number, z: number, dx: number, dz: number) => {
-  const tx = cam.pos.x - x, tz = cam.pos.z - z, tl = Math.hypot(tx, tz) || 1;
-  const c = (tx * dx + tz * dz) / tl;
-  return { side: c < 0.57, mirror: dx * cam.right.x + dz * cam.right.z < 0, fs: Math.round(Math.sqrt(Math.max(0, 1 - c * c)) * 20) / 20 };
-};
+/** profile drawings face screen-right; mirror when the world point `to` lies screen-left of `from` */
+const facesLeft = (cam: CamInfo, from: V3, to: V3) => (to[0] - from[0]) * cam.right.x + (to[2] - from[2]) * cam.right.z < 0;
+/** screen side (+1 right / -1 left) of `to` seen from `from` */
+const sideOf = (cam: CamInfo, from: V3, to: V3) => (facesLeft(cam, from, to) ? -1 : 1);
 
 // ---------------- life: blinks and reaction timing ----------------
 /** reference expression and action changes land 0-3 f before the word onset */
-const LEAD = 2 / FPS;
+const LEAD = 2;
+/** word onset in beat `beat` (frames), minus the reaction lead */
+const cue = (w: string, beat: number, n = 0) => findWord(w, n, beat) - LEAD;
 /** eyelid 0 open .. 1 shut. Reference: gaps 0.5-2.3 s, 4-frame blink half / shut / shut / half, plus a blink across
  *  every expression swap (the shut frames hide the swap) */
 const LID = [0.5, 1, 1, 0.5];
-const SWAPS: Record<number, number[]> = { 4: [16.17, 17.3], 5: [19.48, 20.6], 6: [21.9, 23.7], 7: [29.4, 30.6], 8: [SNAP] };
-const lidAt = (t: number, i: number, swaps: number[] = []) => {
-  const f = Math.round(t * FPS);
-  for (const ts of swaps) { const k = f - Math.round((ts - LEAD) * FPS) + 1; if (k >= 0 && k < 4) return LID[k]; }
+const lidAt = (f0: number, i: number, swaps: number[] = []) => {
+  const f = Math.round(f0);
+  for (const fs of swaps) { const k = f - fs + 1; if (k >= 0 && k < 4) return LID[k]; }
   let s = Math.round(-60 * hh(i, 9));
-  for (let n = 0; s <= f && n < 400; n++) {
+  for (let n = 0; s <= f && n < 800; n++) {
     const k = f - s;
     if (k >= 0 && k < 4) return LID[k];
     s += Math.round(15 + 54 * hh(i * 31 + n, 13)); // next blink 0.5-2.3 s later
@@ -184,26 +220,37 @@ const lidAt = (t: number, i: number, swaps: number[] = []) => {
   return 0;
 };
 const fkey = (o: object) => JSON.stringify(o, (_k, v) => (typeof v === "number" ? q(v) : v));
+/** 0 -> 1 over `n` frames starting at frame a */
+const ramp = (f: number, a: number, n: number) => smooth((f - a) / n);
+/** 1-frame-accurate pulse: 0 before a, 1 for a..a+hold, eased back to 0 over `rel` frames */
+const pulse = (f: number, a: number, att: number, hold: number, rel: number) =>
+  f < a - att ? 0 : f < a ? smooth((f - (a - att)) / att) : f < a + hold ? 1 : 1 - smooth((f - a - hold) / rel);
 
 type Who = { i: number; o: Outfit; okey: string };
-/** one character drawing in the 600 x 1000 design space, sized by distance, lit from the scene's sun */
-const person = (cam: CamInfo, who: Who, x: number, y: number, z: number, view: { side: boolean; mirror: boolean }, fo: FrontOpts, so: SideOpts, scale = 1): Place & { tierKey: string } => {
+/** one character drawing in the 600 x 1000 design space, sized by distance, lit from the scene's sun.
+ *  flip (0..1, beat 11 card swap) squeezes the drawing horizontally about the card centre. */
+const person = (cam: CamInfo, who: Who, x: number, y: number, z: number, view: { side: boolean; mirror: boolean }, fo: FrontOpts, so: SideOpts, scale = 1, flip = 1): Place => {
   const d = cam.pos.distanceTo(tmp.set(x, y + 1.2, z)) / scale;
   const [w, h, k] = tier(d);
-  const mirror = view.side && view.mirror, light = light2D(cam, mirror), seed = fo.seed ?? seedOf(who.i);
-  const f2: FrontOpts = { ...fo, light, seed }, s2: SideOpts = { ...so, light, seed };
-  const key = view.side ? `S|${who.okey}|${fkey(s2)}` : `F|${who.okey}|${fkey(f2)}`;
+  const mirror = view.mirror, light = light2D(cam, mirror), seed = fo.seed ?? ((who.i * 5 + 3) % 7) + 1;
+  const f2: FrontOpts = { ...fo, light, seed }, s2: SideOpts = { ...so, light, seed: so.seed ?? seed };
+  const fl = q(Math.max(0.04, flip), 30);
+  const key = (view.side ? `S|${who.okey}|${fkey(s2)}` : `F|${who.okey}|${fkey(f2)}`) + (fl < 1 ? `|fl${fl}` : "");
   return {
-    key, x, y, z, scale, mirror, tierKey: `${w}`,
-    draw: (p) => (view.side ? bodySide(p, who.o, s2) : bodyFront(p, who.o, f2)),
+    key, x, y, z, scale, mirror,
+    draw: (p) => {
+      if (fl < 1) { p.g.save(); p.g.translate(300, 0); p.g.scale(fl, 1); p.g.translate(-300, 0); }
+      if (view.side) bodySide(p, who.o, s2); else bodyFront(p, who.o, f2);
+      if (fl < 1) p.g.restore();
+    },
     size: [w, h, k],
   };
 };
 
-/** ground shadow under a standing / sitting card (review rounds 2-4), multiply, blue-violet: a TIGHT contact pool right under
- *  the feet (~.5 on screen at the core) so nobody floats, plus by day (cards cast no real shadow) a lighter soft tail
- *  stretched AWAY from the sun, length ~1.6 m / tan(sun elevation), capped. Golden: world.ts casts real card shadows. */
-const CONTACT: Record<"day" | "golden" | "night", [number, number, number]> = { day: [0.2, 0.21, 0.33], golden: [0.24, 0.2, 0.33], night: [0.1, 0.1, 0.28] }; // night: provisional, char owner tunes
+/** ground shadow under a standing card: a TIGHT contact pool right under the feet so nobody floats, plus by day
+ *  (cards cast no real shadow) a lighter soft tail stretched AWAY from the sun. Golden/night: world casts card shadows. */
+/** multiply colours (linear ratio). flashback (beat 13, 1964): warm sepia brown, no violet, so the old-print look holds */
+const CONTACT: Record<Light, [number, number, number]> = { day: [0.2, 0.21, 0.33], golden: [0.24, 0.2, 0.33], night: [0.14, 0.14, 0.34], flashback: [0.36, 0.27, 0.18] };
 const TAIL: [number, number, number] = [0.42, 0.44, 0.62];
 const toSrgb = (v: number) => { const c = clamp01(v); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055; };
 const hexOf = (c: [number, number, number], k: number) => "#" + c.map((v) => Math.round(255 * toSrgb(1 - (1 - v) * k)).toString(16).padStart(2, "0")).join("");
@@ -221,281 +268,227 @@ const blob = (out: Stage, x: number, y: number, z: number, sc = 1, k = 1) => {
     w: 0.52 * sc, h: 0.4 * sc, flat: true, rot });
 };
 
-// ---------------- crowd by shot ----------------
-export type Stage = { places: Place[]; fx: FxPlace[] };
-
-const exprMarch = (id: number, t: number, i: number, tau: number): { expr: Expr; look: number } => {
-  const lau = i % 3 === 0, whi = i % 5 === 1, L = LEAD;
-  switch (id) {
-    case 1: return { expr: lau ? "laugh" : whi ? "whistle" : "grin", look: 0 };
-    case 2: case 3: return { expr: i % 4 === 3 ? "smile_closed" : i % 2 ? "neutral" : "stern", look: 0 };
-    case 4: return t < 16.17 - L ? { expr: i % 2 ? "neutral" : "stern", look: 0 } : t < 17.3 - L ? { expr: lau ? "shock" : "nervous", look: 0 } : { expr: "neutral", look: 0 };
-    case 5: return { expr: t < 19.48 - L ? "neutral" : t < 20.6 - L ? "grin" : i % 2 ? "laugh" : "grin", look: 0 };
-    case 6: return { expr: (i === 2 && t > 21.9 - L) || (t > 23.7 - L && i % 4 === 1) ? "whistle" : t > 23.7 - L && lau ? "laugh" : "grin", look: 0 };
-    case 7: return t < 29.4 - L ? { expr: lau ? "laugh" : "grin", look: 0 } : t < 30.6 - L ? { expr: i % 2 ? "nervous" : "grin", look: -1 } : { expr: "nervous", look: 0 };
-    case 8: return { expr: tau < SNAP - L ? "nervous" : "shock", look: tau < SNAP + 0.6 ? -1 : 0 };
-    default: return { expr: whi ? "whistle" : "grin", look: 0 };
-  }
-};
-
-/** the marching column (shots 1-8, 13) */
-const column = (id: number, t: number, b: BridgeState, cam: CamInfo, out: Stage) => {
-  const s = SHOTS[id - 1], tau = s.tau(t);
-  const stopT = SNAP + 0.3, walkT = id === 8 ? Math.min(tau, stopT) : tau;
-  const F = front(walkT), ph = marchPhase(walkT), st = stomp(tau);
-  const falling = id === 8 && tau >= DROP0;
-  for (let i = 0; i < COUNT; i++) {
-    const row = i >> 2, x0 = FILES[i & 3] + (hh(i) - 0.5) * 0.08, z = F + row * ROW_GAP + (hh(i, 2) - 0.5) * 0.1;
-    let x = x0, y = Math.abs(z) <= 30 ? deckY(z, b) : D0;
-    const who: Who = { i, o: SOLDIER[vOf(i)], okey: `s${vOf(i)}` };
-    let { expr, look } = exprMarch(id, t, i, tau);
-    let mode: "march" | "stand" | "fall" | "sit" = id === 8 && tau >= SNAP + 0.25 ? "stand" : "march";
-    let tilt = 0;
-    if (falling) {
-      // the soldiers lag the falling deck a little (cartoon hang time), then sit in the water
-      const lagY = D0 + b.bounce * shapeZ(z) - dropU(tau - 0.13) * DROP_H * dropW(z);
-      const air = Math.max(0, lagY - y);
-      y += air;
-      const u = clamp01((tau - DROP0) / (DROP1 - DROP0));
-      x = x0 + (hh(i, 3) - 0.5) * 0.7 * u;
-      mode = tau < DROP1 + 0.13 ? "fall" : "sit";
-      tilt = mode === "fall" ? (hh(i, 4) - 0.5) * 50 * u : 0;
-      if (mode === "sit") expr = i % 3 ? "dazed" : "shock";
-    }
-    const view = viewOf(cam, x, z, 0, -1);
-    const blink = expr !== "whistle" ? lidAt(t, i, SWAPS[id]) : 0;
-    const fo: FrontOpts = { phase: mode === "march" ? ph : 0, expr, mode, look, blink, lift: 60 * st, tilt };
-    // side views: the stance foot keeps pace with the column (0.8 m steps at 2 steps/s), foreshortened by the view
-    const so: SideOpts = { phase: mode === "march" ? ph : 0, expr, mode: mode === "march" ? "march" : "stand", blink, stomp: st, stride: view.fs };
-    out.places.push(person(cam, who, x, y, z, mode === "fall" || mode === "sit" ? { side: false, mirror: false } : view, fo, so));
-    if (mode === "march" || mode === "stand") blob(out, x, y, z);
-    // whistled notes drift up from whistlers near the lens
-    if (expr === "whistle" && (id === 6 || id === 1 || id === 13) && cam.pos.distanceTo(tmp.set(x, y, z)) < 16) {
-      for (let n = 0; n < 4; n++) {
-        const age = ((t - 21.9 + n * 0.42 + hh(i, 5)) % 1.68) / 1.68;
-        const pop = Math.min(1, age * 7) * (age > 0.82 ? (1 - age) / 0.18 : 1);
-        if (pop <= 0.02) continue;
-        const kind = (n + i) % 2, side = 0.16 + 0.32 * age + 0.05 * Math.sin(age * 9 + n);
-        out.fx.push({ key: `note${kind}`, cw: 220, ch: 260, draw: (p) => fxNote(p, kind), x: x + cam.right.x * side, y: y + 1.5 + 0.85 * age, z: z + cam.right.z * side - 0.1,
-          w: 0.17 * pop, h: 0.2 * pop, rot: 0.3 * Math.sin(age * 6 + n) });
-      }
-    }
-  }
-};
-
-const sitters = (cam: CamInfo, t: number, out: Stage, spots: [number, number, number][], exprs: (i: number) => Expr, stars: (i: number) => boolean, water: boolean) => {
-  spots.forEach(([x, y, z], i) => {
-    const bare = i % 3 === 1;
-    const v = vOf(i + 3), who: Who = { i, o: bare ? BARE[v] : SOLDIER[v], okey: `${bare ? "b" : "s"}${v}` };
-    const expr = exprs(i), bob = water ? 0.03 * Math.sin(t * 2.2 + i) : 0;
-    out.places.push(person(cam, who, x, y + bob, z, { side: false, mirror: false }, { mode: "sit", expr, blink: lidAt(t, i), look: 0 }, {}));
-    if (stars(i)) {
-      const u = (t * 0.9 + hh(i)) % 1;
-      out.fx.push({ key: `stars${q(u, 30)}`, cw: 420, ch: 210, draw: (p) => fxStars(p, q(u, 30)), x, y: y + bob + 1.3, z, w: 0.75, h: 0.375 });
-    }
-    if (water) {
-      const u = ((t + hh(i, 7) * 2) % 2.2) / 2.2;
-      out.fx.push({ key: `ring${q(u, 30)}`, cw: 600, ch: 600, draw: (p) => fxRing(p, q(u, 30)), x, y: 0.03, z, w: 2.0, h: 2.0, flat: true });
-      // darker water right where the body meets the surface (only the front arc shows below the card)
-      out.fx.push({ key: `blob|contact|${WATERLINE}`, cw: 128, ch: 128, draw: (p) => fxContact(p, WATERLINE), x, y: 0.034 + bob * 0.3, z, w: 0.7, h: 0.5, flat: true });
-      if (bare) out.fx.push({ key: "shako", cw: 200, ch: 200, draw: shakoAlone, x: x + 0.55 + 0.3 * hh(i, 8), y: 0.12 + 0.03 * Math.sin(t * 2 + i), z: z - 0.3, w: 0.42, h: 0.42, rot: -0.5 + hh(i, 6) });
-    } else {
-      out.fx.push({ key: "puddle", cw: 300, ch: 150, draw: puddle, x, y: D0 + 0.02, z: z - 0.05, w: 1.5, h: 0.75, flat: true });
-      blob(out, x, y, z, 1.05, 0.8);
-    }
-  });
-};
-const WATERLINE = hexOf([0.3, 0.36, 0.52], 1);
-/** flotsam in the near water of the river shots (9-10), so the bottom of the frame is not empty: hats, planks, a drum.
- *  World positions 2.5-5 m in front of both river cameras (z -27 / -25.4 looking +z); half under the surface, bobbing. */
-const FLOAT: { kind: "shako" | "plank" | "drum"; x: number; z: number; s: number; r: number }[] = [
-  // round-4 river cameras sit at z -24.6 / -24.2: the two nearest pieces were 0.7-1.5 m from the lens (cut-off blobs)
-  { kind: "shako", x: -0.25, z: -22.5, s: 0.46, r: 0.6 }, // (drum removed: cut by the frame edge it read as a blob)
-  { kind: "shako", x: 0.95, z: -24.6, s: 0.42, r: 0.25 }, // (near plank removed: cut by the frame edge)
-];
-const flotsam = (t: number, out: Stage) =>
-  FLOAT.forEach((f, i) => {
-    const bob = 0.03 * Math.sin(t * 1.9 + i * 1.7), r = f.r + 0.08 * Math.sin(t * 1.3 + i);
-    const [cw, ch, draw, ar] = f.kind === "shako" ? [200, 200, shakoAlone, 1] as const : f.kind === "plank" ? [320, 110, fxPlank, 110 / 320] as const : [260, 240, fxDrum, 240 / 260] as const;
-    const w = f.s, h = f.s * ar;
-    out.fx.push({ key: f.kind, cw, ch, draw, x: f.x, y: 0.28 * h + bob, z: f.z, w, h, rot: r });
-    out.fx.push({ key: `ring${q(((t * 0.45 + i * 0.3) % 1), 30)}`, cw: 600, ch: 600, draw: (p) => fxRing(p, q(((t * 0.45 + i * 0.3) % 1), 30)), x: f.x, y: 0.03, z: f.z, w: 1.1 * f.s + 0.5, h: 1.1 * f.s + 0.5, flat: true });
-  });
-const shakoAlone = (p: Pen) => {
-  p.poly([[42, 160], [158, 160], [166, 50], [34, 50]], "#3a3d47", 8);
-  p.ell(100, 158, 60, 10, "#16171b", 7, 0, 180);
-  p.ell(100, 96, 14, 12, "#c9ccd2", 6);
-  p.ell(100, 36, 14, 14, "#2b7a4b", 6);
-};
-const puddle = (p: Pen) => { p.ell(150, 75, 140, 58, "#6f97c6", 0); p.ell(120, 62, 60, 16, "#a9c9ea", 0); };
-
-/** the extras hold still and only cheer on cue: "pride of the whole town", "like a crowd of tourists" */
-const CHEER: [number, number][] = [[8.01 - LEAD, 9.45], [65.96 - LEAD, 67.5]];
-const townsfolkAt = (cam: CamInfo, t: number, out: Stage) => {
-  const spots: [number, number][] = [];
-  for (let i = 0; i < 26; i++) {
-    const bank = i < 13 ? -1 : 1, k = i % 13, sx = k % 2 ? 1 : -1;
-    spots.push([sx * (5.2 + (k >> 1) * 1.7 + hh(i) * 0.6), bank * (31.6 + hh(i, 2) * 3.2)]);
-  }
-  const on = CHEER.some(([a, b]) => t >= a && t < b);
-  spots.forEach(([x, z], i) => {
-    const kid = i % 5 === 2, o = kid ? KID : FOLK[i % 6], hop = kid && on ? Math.max(0, Math.sin(t * 7 + i)) * 0.18 : 0;
-    const who: Who = { i: i + 200, o, okey: kid ? "kid" : `f${i % 6}` };
-    const expr: Expr = (["smile", "grin", "laugh", "smile_closed"] as Expr[])[i % 4];
-    const fo: FrontOpts = { mode: "stand", expr, wave: i % 3 === 2 || !on ? undefined : q(Math.sin(t * 9 + i * 1.3), 30), blink: lidAt(t, i + 40) };
-    out.places.push(person(cam, who, x, D0 + hop, z, { side: false, mirror: false }, fo, {}, kid ? 0.72 : 1));
-    blob(out, x, D0, z, kid ? 0.72 : 1, hop > 0 ? 0.6 : 1);
-  });
-};
-
-/** soldiers strolling out of step across the rebuilt bridge (shot 15): own pace kept (sound), poses on ones */
-const tourists = (cam: CamInfo, t: number, out: Stage) => {
-  const t0 = 62.08;
-  for (let i = 0; i < 24; i++) {
-    const sp = 0.55 + hh(i) * 0.5, z = -4 + (i / 24) * 28 + hh(i, 2) * 1.5 - sp * (t - t0), x = (hh(i, 3) - 0.5) * 4.0;
-    const bare = i % 5 === 2, v = vOf(i), who: Who = { i, o: bare ? BARE[v] : SOLDIER[v], okey: `${bare ? "b" : "s"}${v}` };
-    const prop = i % 7 === 3 ? "icecream" : bare ? "shako" : null;
-    const lick = prop === "icecream" && (t * 0.7 + hh(i, 4)) % 1 < 0.45;
-    const expr: Expr = lick ? "lick" : (["smile", "smile_closed", "grin", "smile"] as Expr[])[i % 4];
-    const phase = q(((t - t0) * sp / 1.4 + hh(i, 5)) % 1, 120); // cadence sp/1.4 Hz unchanged = 0.7 m per step
-    const look = Math.round(Math.sin(t * 0.8 + i * 1.7) * 1.2);
-    const fo: FrontOpts = { mode: "stroll", phase, expr, look: Math.max(-1, Math.min(1, look)), prop, blink: lidAt(t, i) };
-    const view = viewOf(cam, x, z, 0, -1);
-    const so: SideOpts = { mode: "march", phase, expr, stomp: 0.55, stride: 0.875 * view.fs };
-    out.places.push(person(cam, who, x, D0, z, view, fo, so));
-    blob(out, x, D0, z);
-  }
-};
-
-// officer hammering the new rule onto a sign at the bridge end (shot 14)
-export const HITS = [59.79, 60.33, 61.69];
-export const SIGN_AT: V3 = [2.25, D0, -30.9];
-/** 0 = hammer up, 1 = struck. Reference action timing: 4 f wind-up, held ~7 f at the top, a 1-frame strike on the word */
-const hammerK = (t: number) => {
-  let k = 1;
-  for (const th of HITS) {
-    const n = (t - th) * FPS; // frames to contact
-    if (n >= -11 && n < -7) k = Math.min(k, 1 - smooth((n + 11) / 4));
-    else if (n >= -7 && n < 0) k = 0;
-  }
-  return k;
-};
-const officer = (cam: CamInfo, t: number, out: Stage) => {
-  const fo: FrontOpts = { mode: "stand", expr: "stern", prop: ["hammer", q(hammerK(t), 30)], blink: lidAt(t, 99), facing: 1 };
-  out.places.push(person(cam, { i: 99, o: OFFICER, okey: "off" }, 3.35, D0, -31.55, { side: false, mirror: false }, fo, {}));
-  blob(out, 3.35, D0, -31.55, 1.1);
-  for (const th of HITS) if (t >= th && t < th + 5 / FPS) {
-    const u = (t - th) / (5 / FPS);
-    out.fx.push({ key: `burst${q(u, 30)}`, cw: 500, ch: 500, draw: (p) => fxBurst(p, q(u, 30)), x: 2.95, y: D0 + 1.55, z: -31.0, w: 0.9, h: 0.9 });
-  }
-};
-
-// swing in the park (shot 12): pushes land at the back end of every swing, the arc grows
-export const SWING_T = 1.55, PUSH0 = 48.79;
-const pushes = [0, 1, 2, 3].map((k) => PUSH0 + k * SWING_T);
-export const swingAmp = (t: number) => 6 + pushes.reduce((a, tp) => a + 11 * smooth((t - tp) / 0.3), 0);
-export const swingAngle = (t: number) => -((swingAmp(t) * Math.PI) / 180) * Math.cos((2 * Math.PI * (t - PUSH0)) / SWING_T);
-/** the swing kid's back (seat + ~.12 m, ~8 cm behind the rope) in world space when the swing is at angle th */
-const kidBack = (th: number): [number, number] => {
-  const lx = -0.083, ly = -2.174; // local to the swing card (pivot at the origin), card yawed by PI
-  return [PARK[0] - (lx * Math.cos(th) - ly * Math.sin(th)), PARK[1] + 2.88 + lx * Math.sin(th) + ly * Math.cos(th)];
-};
-/** where the parent stands for push k: hands reach the kid's back at the back of the arc with the arms ~ straight */
-const pushSpot = (k: number) => {
-  const A = (swingAmp(pushes[k]) * Math.PI) / 180, [bx, by] = kidBack(-A);
-  const cy = 975 - (by - D0) / SU, dy = cy - 515, dx = Math.sqrt(Math.max(120 * 120, 222 * 222 - dy * dy));
-  return { px: bx + (53 + dx) * SU, hand: [300 + 53 + dx, cy] as [number, number] };
-};
-const park = (cam: CamInfo, t: number, out: Stage) => {
-  const th = swingAngle(t), vel = Math.sin((2 * Math.PI * (t - PUSH0)) / SWING_T);
-  const A = (swingAmp(t) * Math.PI) / 180, kick = q(0.35 + 0.55 * vel, 40);
-  const expr: Expr = A < 0.35 ? "smile" : A < 0.6 ? "grin" : "laugh";
-  const light = light2D(cam, true), lid = lidAt(t, 78);
-  out.places.push({ key: `swing|${kick}|${expr}|${q(light)}|${lid}`, geo: "swing", x: PARK[0], y: PARK[1] + 2.88, z: PARK[2], yaw: Math.PI, roll: th,
-    draw: (p) => swingKid(p, KID, kick, expr, light, lid), size: [490, 1610, 0.7] });
-  const push = Math.max(0, ...pushes.map((tp) => 1 - Math.abs(t - tp + 0.05) / 0.32));
-  // stand at this push's spot; step back to the next spot between pushes (the arc grows after every push)
-  let k = 0;
-  while (k < pushes.length - 1 && t > pushes[k] + 0.35) k++;
-  const cur = pushSpot(k), prev = pushSpot(Math.max(0, k - 1));
-  const step = k > 0 ? smooth((t - (pushes[k - 1] + 0.35)) / (SWING_T - 0.7)) : 1;
-  const px = prev.px + (cur.px - prev.px) * step, pz = PARK[2] + 0.1;
-  const so: SideOpts = { mode: "push", pose: q(push, 40), expr: push > 0.3 ? "grin" : "smile", blink: lidAt(t, 77), hand: cur.hand };
-  out.places.push({ ...person(cam, { i: 77, o: PARENT, okey: "parent" }, px, D0, pz, { side: true, mirror: true }, {}, so), mirror: false, yaw: Math.PI });
-  blob(out, px, D0, pz);
-};
-
 // ---------------- Brock Margin (studio mascot) ----------------
 export type BrockPose = {
   /** 0 = aviators down .. 1 = pushed up (animate over 6-10 f for the "You see..." gag; see brockShades) */
   shades?: number; expr?: Expr; look?: number; facing?: -1 | 0 | 1;
   /** phone 0 = glancing at it in front of the chest .. 1 = at the ear; omit for no phone */
   phone?: number; pocket?: boolean; mode?: "stand" | "stroll" | "march"; tilt?: number; headTilt?: number;
-  /** walking direction on the ground (for front / side view choice); default toward -z like the column */
+  /** walking direction on the ground (for front / side view choice); default toward -z */
   dir?: [number, number]; scale?: number;
+  /** outfit (default BROCK; PAJAMAS for the beat-11 swap), hand targets (see FrontOpts.hands), nod 0..1 */
+  outfit?: Outfit; hands?: FrontOpts["hands"]; nod?: number;
+  /** card flip width 0..1 (1 = flat to camera) */
+  flip?: number; mirror?: boolean;
 };
-/** the aviator push-up as a function of time: 0 before t0, eased to 1 over `frames` (default 8) */
-export const brockShades = (t: number, t0: number, frames = 8) => smooth((t - t0) * FPS / frames);
-/** place Brock as a lit card (front or side view by camera angle) with his contact shadow; blinks and idle sway from t */
-export const placeBrock = (cam: CamInfo, t: number, out: Stage, x: number, y: number, z: number, pose: BrockPose = {}) => {
-  const { shades = 0, expr = "neutral", look = 0, facing = 0, phone, pocket = true, mode = "stand", tilt = 0, headTilt = 0, dir = [0, -1], scale = 1 } = pose;
-  const phase = q(mode === "stand" ? (t * 0.35) % 1 : (t * 0.7) % 1, 60);
-  const blink = shades < 0.05 ? 0 : lidAt(t, 501);
+/** the aviator push-up as a function of frame: 0 before f0, eased to 1 over `frames` (default 8) */
+export const brockShades = (f: number, f0: number, frames = 8) => smooth((f - f0) / frames);
+/** place Brock as a lit front card with his contact shadow; blinks and idle sway from the frame f */
+export const placeBrock = (cam: CamInfo, f: number, out: Stage, x: number, y: number, z: number, pose: BrockPose = {}) => {
+  const { shades = 0, expr = "neutral", look = 0, facing = 0, phone, pocket = true, mode = "stand", tilt = 0, headTilt = 0, scale = 1,
+    outfit = BROCK, hands, nod = 0, flip = 1, mirror = false } = pose;
+  const t = f / FPS, phase = q(mode === "stand" ? (t * 0.35) % 1 : (t * 0.7) % 1, 60);
+  const blink = shades < 0.05 ? 0 : lidAt(f, 501);
   const fo: FrontOpts = { mode, phase, expr, look, facing, blink, tilt, headTilt, shades: q(shades, 30), pocket, seed: BROCK_SEED,
-    prop: phone === undefined ? null : ["phone", q(phone, 30)] };
-  const view = mode === "stand" ? { side: false, mirror: false, fs: 1 } : viewOf(cam, x, z, dir[0], dir[1]);
-  const so: SideOpts = { mode: mode === "stand" ? "stand" : "march", phase, expr, blink, stomp: 0.55, stride: 0.875 * view.fs, shades: q(shades, 30), seed: BROCK_SEED };
-  out.places.push(person(cam, { i: 501, o: BROCK, okey: "brock" }, x, y, z, view, fo, so, scale));
+    prop: phone === undefined ? null : ["phone", q(phone, 30)], hands, nod: q(nod, 30) };
+  const so: SideOpts = { mode: "stand", phase, expr, blink, shades: q(shades, 30), seed: BROCK_SEED };
+  const okey = outfit === PAJAMAS ? "brockpj" : "brock";
+  out.places.push(person(cam, { i: 501, o: outfit, okey }, x, y, z, { side: false, mirror }, fo, so, scale, flip));
   blob(out, x, y, z, 1.05 * scale);
 };
 
-/** extra stage callbacks (a sandbox or a short can add cast to any shot without editing stage()) */
-export const STAGE_EXTRA: ((id: number, t: number, cam: CamInfo, out: Stage) => void)[] = [];
+// ---------------- dock workers + customs officer ----------------
+type Work = { kind: "front"; fo: FrontOpts } | { kind: "side"; to: V3; so: SideOpts };
+const workerAt = (cam: CamInfo, f: number, out: Stage, i: number, o: Outfit, okey: string, at: V3, w: Work, scale = 1) => {
+  const blink = lidAt(f, 300 + i);
+  if (w.kind === "front") out.places.push(person(cam, { i, o, okey }, at[0], at[1], at[2], { side: false, mirror: false }, { mode: "stand", blink, ...w.fo }, {}, scale));
+  else out.places.push(person(cam, { i, o, okey }, at[0], at[1], at[2], { side: true, mirror: facesLeft(cam, at, w.to) }, {}, { mode: "stand", blink, ...w.so }, scale));
+  blob(out, at[0], at[1], at[2], scale);
+};
+const W = (v: number) => ({ o: WORKERS[v % 3], okey: `w${v % 3}` });
+/** worker poses (side view unless noted); k = the pose's own 0..1 parameter */
+const unbolt = (f: number): SideOpts => ({ lean: 26 + 2 * Math.sin(f * 0.45), crouch: 0.4, hands: [[0.78, 0.22], [0.7, 0.1]], held: { kind: "wrench", k: q(f * 0.45 % (Math.PI * 2), 12) } });
+const lift = (k: number): SideOpts => ({ lean: 26 - 34 * k, crouch: 0.4 * (1 - k), hands: [[0.78 - 0.3 * k, 0.22 + 0.02 * k], [0.7 - 0.3 * k, 0.12 + 0.1 * k]], held: k > 0.12 ? { kind: "seat" } : null });
+const snip = (open: number): SideOpts => ({ lean: 16, crouch: 0.2, hands: [[0.64, 0.02], [0.56, 0.12 - 0.08 * open]], held: { kind: "cutters", k: q(open, 10) } });
+const carry = (f: number, speed = 1.1): SideOpts => ({ mode: "march", phase: q(((f / FPS) * speed / 1.4) % 1, 30), stomp: 0.55, stride: 0.7, lean: 6, hands: [[0.42, 0.42], [0.36, 0.38]], held: { kind: "seat" } });
 
-/** everything with a face in shot `id` at time t */
-export const stage = (id: number, t: number, b: BridgeState, cam: CamInfo): Stage => {
+// ---------------- the cast by beat ----------------
+const S = (id: number) => SHOTS[id - 1];
+
+const beat1 = (f: number, cam: CamInfo, out: Stage) => {
+  // worker ratchets the seat bolts through the side door; a yank back on "rip"; Brock smirks in the foreground
+  const rip = pulse(f, cue("rip", 1), 3, 5, 8);
+  const so = unbolt(f);
+  workerAt(cam, f, out, 1, W(0).o, W(0).okey, SPOT.door, { kind: "side", to: HERO_DOOR, so: { ...so, lean: (so.lean ?? 0) - 30 * rip } });
+  placeBrock(cam, f, out, ...SPOT.brockVan, { expr: "smile", shades: 0, headTilt: -3 * rip });
+};
+const beat2 = (f: number, cam: CamInfo, out: Stage) => {
+  // marshal waves the vans off the ramp (front view, wave arm outside the head); a second worker walks the quay
+  const wv = q(Math.sin((f / FPS) * 7.5), 12);
+  workerAt(cam, f, out, 2, W(1).o, W(1).okey, SPOT.marshal, { kind: "front", fo: { wave: wv, expr: "neutral", facing: 0 } });
+  const t = (f - S(2).a) / FPS, at = add(SPOT.walker, 1.0 * t, 0, 0);
+  workerAt(cam, f, out, 3, W(2).o, W(2).okey, at, { kind: "side", to: add(at, 1, 0, 0), so: { mode: "march", phase: q((t * 1.0 / 1.4) % 1, 30), stomp: 0.55, stride: 0.6 } });
+};
+const beat3 = (f: number, cam: CamInfo, out: Stage) => {
+  // reach in until the van's seat flag drops (layout heroVanAt), then lift the seat out and step back with it
+  const s = S(3), seatOff = Math.ceil(s.a + (s.b - s.a) * 0.5);
+  const k = ramp(f, seatOff - 1, 10), back = ramp(f, seatOff + 6, 24);
+  const at = add(SPOT.door, 0.05 * back, 0, -0.75 * back);
+  const so = k <= 0 ? unbolt(f) : lift(k);
+  workerAt(cam, f, out, 1, W(0).o, W(0).okey, at, { kind: "side", to: HERO_DOOR, so: { ...so, held: k <= 0 ? null : so.held } });
+  // Brock nods on "pull" and "out"
+  const nod = Math.max(pulse(f, cue("pull", 3), 4, 3, 6), pulse(f, cue("out", 3), 4, 3, 6));
+  placeBrock(cam, f, out, ...SPOT.brockBay, { expr: "smile", shades: 0, nod, facing: 1 });
+};
+const beat4 = (f: number, cam: CamInfo, out: Stage) => {
+  // bolt cutters close on "seat" / "belts" / "too"; the panel worker slaps the metal over the window on SLAM_PANEL()
+  // jaws close over 4 f to shut ON the cue (2 f before the word), stay shut 3 f, reopen over 6 f
+  let open = 1;
+  for (const c of [cue("seat", 4), cue("belts", 4), cue("too", 4)]) {
+    const n = f - c;
+    if (n >= -4 && n < 0) open = Math.min(open, 1 - smooth((n + 4) / 4));
+    else if (n >= 0 && n < 3) open = 0;
+    else if (n >= 3 && n < 9) open = Math.min(open, smooth((n - 3) / 6));
+  }
+  const belts = f < S(4).a + (S(4).b - S(4).a) * 0.35 + 2;
+  workerAt(cam, f, out, 1, W(0).o, W(0).okey, SPOT.door, { kind: "side", to: HERO_DOOR, so: snip(belts ? open : 0.6) });
+  const slam = SLAM_PANEL(), n = f - slam;
+  // hands wind back 6 f, strike ON the slam frame, stay pressed
+  // (hands stay at chest height, below the chin: never across the face)
+  const reach = n < -6 ? 0.35 : n < 0 ? 0.35 - 0.35 * smooth((n + 6) / 6) : 1;
+  const press: [[number, number], [number, number]] = [[0.42 + 0.38 * reach, 0.3 - 0.28 * reach], [0.36 + 0.38 * reach, 0.36 - 0.26 * reach]];
+  workerAt(cam, f, out, 4, W(1).o, W(1).okey, SPOT.panel, { kind: "side", to: HERO_REAR_WIN, so: { lean: 8 + 10 * reach, hands: press, crouch: 0 } });
+  if (n >= 0 && n < 6) {
+    const u = q((n + 2) / 8, 30); // already open on the slam frame
+    const tc = tmp.set(cam.pos.x - HERO_REAR_WIN[0], 0, cam.pos.z - HERO_REAR_WIN[2]).normalize(); // a little toward the lens: clear of the van skin
+    out.fx.push({ key: `burst${u}`, cw: 500, ch: 500, draw: (p) => fxBurst(p, u, "#fff3b0", 10, 40, 230), x: HERO_REAR_WIN[0] + tc.x * 0.25, y: HERO_REAR_WIN[1] + 0.15, z: HERO_REAR_WIN[2] + tc.z * 0.25, w: 1.4, h: 1.4 });
+  }
+  // a carrier walks a seat to the pile behind them
+  const t = (f - S(4).a) / FPS, at = add(HERO_DOOR, -1.6 - 1.1 * t, 0, -1.9);
+  workerAt(cam, f, out, 2, W(2).o, W(2).okey, at, { kind: "side", to: add(at, -1, 0, 0), so: carry(f) });
+};
+const xyz = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
+const beat6 = (f: number, cam: CamInfo, out: Stage) => {
+  // sad face pops onto the seat on "car" (seat), a tear on "ride"
+  const a = cue("car", 6);
+  if (f < a) return;
+  const pop = Math.min(1, (f - a + 1) / 3), over = 1 + 0.18 * Math.max(0, 1 - Math.abs(f - a - 3) / 3);
+  const tear = q(ramp(f, cue("ride", 6), 14), 15);
+  const blinkK = lidAt(f, 77);
+  const s = 0.26 * pop * over;
+  out.fx.push({ key: `sad${tear}|${blinkK}`, cw: 256, ch: 256, draw: (p) => { fxSadFace(p, tear); }, ...xyz(add(SPOT.sad, 0, 0, -0.04)), w: s, h: s * (blinkK >= 1 ? 0.9 : 1) });
+};
+const BROCK_PILE_FACE = (cam: CamInfo) => sideOf(cam, SPOT.brockPile, LOC.PILE as V3);
+const beat7 = (f: number, cam: CamInfo, out: Stage) => {
+  // leaning on the pile, laughing: body tilts toward the pile, the near hand planted on the pile top, laugh shake
+  const sd = BROCK_PILE_FACE(cam), shake = 2.2 * Math.sin(f * 1.9);
+  placeBrock(cam, f, out, ...SPOT.brockPile, {
+    expr: "laugh", shades: 0, tilt: 9, headTilt: q(shake, 4), hands: [null, [0.44, 0.5]], mirror: sd < 0,
+  });
+};
+const beat8 = (f: number, cam: CamInfo, out: Stage) => {
+  // "Wait." stern to camera, hands on hips (elbows out)
+  const st = f >= cue("Wait", 8);
+  placeBrock(cam, f, out, ...SPOT.brockPile, st
+    ? { expr: "stern", shades: 0, hands: [[-0.1, 0.7], [0.1, 0.7]] }
+    : { expr: "laugh", shades: 0, tilt: 9, hands: [null, [0.44, 0.5]], mirror: BROCK_PILE_FACE(cam) < 0 });
+};
+const tagSwing = (f: number, a: number) => {
+  const n = f - a;
+  return n < 0 ? null : { drop: 1 - smooth(n / 6), ang: q(0.38 * Math.exp(-n / 22) * Math.cos(n * 0.32), 40) };
+};
+const beat9 = (f: number, cam: CamInfo, out: Stage) => {
+  // aviators up from SHADES_UP_AT() (shock), then a knowing smirk; price tags drop in and swing on the numbers
+  const up = SHADES_UP_AT(), sh = brockShades(f, up);
+  const expr: Expr = f < up ? "stern" : f < cue("America", 9) ? "shock" : "smile";
+  placeBrock(cam, f, out, ...SPOT.brockPile, { expr, shades: sh });
+  const R = cam.right, B = SPOT.brockPile, tw = tmp.set(B[0] - cam.pos.x, 0, B[2] - cam.pos.z).normalize().clone();
+  const tags: [string, string, number, number][] = [["25%", "#C9302A", cue("twenty-five", 9), -0.44], ["2.5%", "#2E8B57", cue("half", 9), 0.44]];
+  for (const [txt, col, a, s] of tags) {
+    const sw = tagSwing(f, a);
+    if (!sw) continue;
+    out.fx.push({ key: `tag${txt}|${sw.ang}`, cw: 640, ch: 640, draw: (p) => fxTag(p, txt, col, sw.ang),
+      x: B[0] + R.x * s - 0.25 * tw.x, y: B[1] + 1.5 + 0.6 * sw.drop, z: B[2] + R.z * s - 0.25 * tw.z, w: 0.8, h: 0.8 });
+  }
+};
+const beat10 = (f: number, cam: CamInfo, out: Stage) => {
+  // officer peeks at the back seat (lean grows on "back seat"), then stamps the clipboard ON "passenger"
+  const st = findWord("passenger", 0, 10), n = f - st;
+  const peek = ramp(f, cue("back", 10), 8) * (1 - ramp(f, st - 8, 5));
+  const raise = n < -8 ? 0 : n < -2 ? smooth((n + 8) / 6) : n < 0 ? 1 - smooth((n + 2) / 2) : 0;
+  const hands: [[number, number], [number, number]] = [[0.42 + 0.06 * raise, 0.36 - 0.42 * raise], [0.36, 0.38]];
+  const so: SideOpts = { lean: 10 + 16 * peek, hands, held: { kind: "clipstamp", k: n >= 0 ? 1 : 0 }, expr: n >= 0 ? "stern" : "neutral" };
+  workerAt(cam, f, out, 9, CUSTOMS, "cust", SPOT.officerVan, { kind: "side", to: add(INSPECT_VAN, -0.9, 0, 0), so });
+  if (n >= 0) {
+    // the stamp impression, big enough to read at phone size, slapped onto the clipboard: 3 f overshoot then hold
+    const s = 1 + 0.35 * Math.max(0, 1 - n / 3), mir = facesLeft(cam, SPOT.officerVan, INSPECT_VAN) ? -1 : 1;
+    const at = add(SPOT.officerVan, 0, 1.05, 0);
+    const R = cam.right, tw = tmp.copy(cam.pos).sub(new THREE.Vector3(...at)).setY(0).normalize();
+    out.fx.push({ key: "stamp", cw: 760, ch: 300, draw: fxStamp, x: at[0] + R.x * 0.32 * mir + tw.x * 0.35, y: at[1], z: at[2] + R.z * 0.32 * mir + tw.z * 0.35, w: 0.95 * s, h: 0.375 * s });
+  }
+};
+const beat11 = (f: number, cam: CamInfo, out: Stage) => {
+  // suit -> pajamas: a 6-frame card flip, edge-on 3 f before "pajamas" lands, so the new card faces camera on the word
+  const pj = cue("pajamas", 11), a = pj - 6, u = clamp01((f - a) / 6);
+  const flip = Math.abs(Math.cos(Math.PI * u)), swapped = u >= 0.5;
+  placeBrock(cam, f, out, ...SPOT.brockGate, { expr: swapped ? "smile_closed" : "smile", shades: 1, outfit: swapped ? PAJAMAS : BROCK, flip });
+};
+const beat12 = (f: number, cam: CamInfo, out: Stage) => {
+  // officer slams the ledger ON SLAM_LEDGER(); Brock nervous (hand tugging his collar); cash slides across on "pay"
+  const L = SLAM_LEDGER(), n = f - L;
+  const up = n < -7 ? 0 : n < 0 ? smooth((n + 7) / 7) : 0;
+  // hands up and out (elbows outside, clear of the face) for 7 f, then down flat on the desk ON the slam frame
+  const hands: [[number, number], [number, number]] = n < -7 ? [[-0.12, 0.62], [0.12, 0.62]]
+    : n < 0 ? [[-0.1 - 0.25 * up, 0.66 - 0.7 * up], [0.1 + 0.25 * up, 0.66 - 0.7 * up]] : [[-0.02, 0.66], [0.02, 0.66]];
+  workerAt(cam, f, out, 9, CUSTOMS, "cust", SPOT.officerDesk, { kind: "front", fo: { expr: "stern", hands } }, 1);
+  placeBrock(cam, f, out, ...SPOT.brockDesk, { expr: "nervous", shades: 1, hands: [null, [-0.3, 0.3 + 0.03 * Math.sin(f * 0.8)]], headTilt: q(1.5 * Math.sin(f * 0.9), 4) });
+  const R = cam.right, D = LOC.DESK;
+  // ledger: falls the last 4 f onto the desk top, lands ON the slam frame, then lies there
+  if (n >= -4) {
+    const drop = n < 0 ? (-n / 4) ** 2 : 0;
+    const at = add(D, R.x * 0.25, DESK_TOP_Y - DOCK_Y + 0.16 + 0.6 * drop, R.z * 0.25 + 0.05);
+    out.fx.push({ key: "ledger", cw: 500, ch: 300, draw: fxLedger, ...xyz(at), w: 0.62, h: 0.372 });
+    if (n >= 0 && n < 6) { const uu = q((n + 2) / 8, 30); out.fx.push({ key: `burst${uu}`, cw: 500, ch: 500, draw: (p) => fxBurst(p, uu), ...xyz(add(at, 0, 0.02, -0.06)), w: 1.0, h: 1.0 }); }
+  }
+  // cash: slides from Brock's side to the officer's side over 10 f from "pay"
+  const c0 = cue("pay", 12), k = ramp(f, c0, 10), bs = sideOf(cam, D as V3, SPOT.brockDesk);
+  if (f >= c0 - 20) {
+    const sx = bs * (0.55 - 1.0 * k), at = add(D, R.x * sx, DESK_TOP_Y - DOCK_Y + 0.13, R.z * sx - 0.25);
+    out.fx.push({ key: "cash", cw: 500, ch: 320, draw: fxCash, ...xyz(at), w: 0.42, h: 0.27 });
+  }
+};
+const beat13 = (f: number, cam: CamInfo, out: Stage) => {
+  // the sepia 1964 card settles in (scale + roll) over the crossfade
+  const k = ramp(f, S(13).a, 12);
+  const s = 0.9 + 0.1 * k;
+  out.fx.push({ key: "flash1964", cw: 1000, ch: 800, draw: fxFlashback, ...xyz(SPOT.flashback), w: 2.5 * s, h: 2.0 * s, rot: q(0.07 - 0.1 * k, 60) });
+};
+const beat14 = (f: number, cam: CamInfo, out: Stage) => {
+  // deadpan chicken on the pile: blinks once on "fight", head tilts on "chicken", clucks on CLUCK_AT()
+  const C = SPOT.chicken, cl = CLUCK_AT() - LEAD;
+  const cluck = pulse(f, cl, 2, 6, 5), tilt = Math.max(pulse(f, cue("chicken", 14), 3, 6, 6) * 0.6, cluck);
+  const blinkF = cue("fight", 14), bk = f - blinkF >= 0 && f - blinkF < 4 ? LID[f - blinkF] : 0;
+  const mirror = cam.right.x * 1 + cam.right.z * 0 < 0; // faces world +x on screen-right when the camera allows
+  const light = light2D(cam, mirror), d = cam.pos.distanceTo(tmp.set(C[0], C[1] + 0.3, C[2]));
+  const sc = 0.34, [w, h, k] = tier(d / sc);
+  const ck = q(cluck, 10), tk = q(tilt, 10);
+  out.places.push({ key: `chk|${ck}|${tk}|${bk}|${q(light)}`, x: C[0], y: C[1], z: C[2], scale: sc, mirror,
+    draw: (p) => chicken(p, { light, blink: bk, cluck: ck, tilt: tk }), size: [w, h, k] });
+  blob(out, C[0], C[1], C[2], 0.45);
+};
+
+/** extra stage callbacks (a sandbox or a short can add cast to any shot without editing stage()) */
+export const STAGE_EXTRA: ((id: number, f: number, cam: CamInfo, out: Stage) => void)[] = [];
+const BEAT: Record<number, (f: number, cam: CamInfo, out: Stage) => void> = {
+  1: beat1, 2: beat2, 3: beat3, 4: beat4, 6: beat6, 7: beat7, 8: beat8, 9: beat9, 10: beat10, 11: beat11, 12: beat12, 13: beat13, 14: beat14,
+};
+
+/** everything with a face (and every fx card) in shot `id` at absolute frame f */
+export const stage = (id: number, f: number, cam: CamInfo): Stage => {
   const out: Stage = { places: [], fx: [] };
-  const s = SHOTS[id - 1];
-  LNAME = s.light;
+  LNAME = S(id).light;
   findSun(cam, SUN);
-  if (s.crowd === "march" || s.crowd === "fall") column(id, t, b, cam, out);
-  if (s.towns) townsfolkAt(cam, t, out);
-  if (s.crowd === "water") {
-    const spots: [number, number, number][] = [];
-    for (let i = 0; i < 40; i++) spots.push([FILES[i & 3] * 1.12 + (hh(i, 11) - 0.5) * 0.6, -0.6, -21.6 + (i >> 2) * 1.6 + (hh(i, 12) - 0.5) * 0.7]);
-    const happy: Expr[] = ["relief", "relief_open", "smile", "relief"], hurt: Expr[] = ["pained", "dazed", "pained", "dazed"];
-    sitters(cam, t, out, spots, (i) => (id === 9 ? happy : hurt)[i % 4], (i) => id === 10 && i % 4 === 1, true);
-    flotsam(t, out);
-  }
-  if (s.crowd === "bank") {
-    const spots: [number, number, number][] = [[-7.2, D0, -33.6], [-6.1, D0, -32.1], [-5.0, D0, -34.3], [-4.3, D0, -31.6], [-3.4, D0, -33.2],
-      [-2.4, D0, -31.9], [-6.8, D0, -35.4], [-4.1, D0, -35.6], [-1.9, D0, -34.6]];
-    const ex: Expr[] = ["dazed", "relief", "smile_closed", "pained"];
-    sitters(cam, t, out, spots, (i) => ex[i % 4], (i) => i % 4 === 0, false);
-    officer(cam, t, out);
-  }
-  if (s.crowd === "tourists") tourists(cam, t, out);
-  if (id === 12) park(cam, t, out);
-  for (const fn of STAGE_EXTRA) fn(id, t, cam, out);
+  BEAT[id]?.(f, cam, out);
+  for (const fn of STAGE_EXTRA) fn(id, f, cam, out);
   return out;
 };
-
-// ---------------- one-off effects ----------------
-export const snapFx = (tau: number, at: V3, out: Stage) => {
-  if (tau >= SNAP && tau < SNAP + 0.45) {
-    const u = (tau - SNAP) / 0.45;
-    out.fx.push({ key: `bigburst${q(u, 30)}`, cw: 500, ch: 500, draw: (p) => fxBurst(p, q(u, 30)), x: at[0], y: at[1] + 0.12, z: at[2] - 0.15, w: 1.5, h: 1.5 });
-  }
-};
-export const splashFx = (tau: number, out: Stage) => {
-  const u = (tau - DROP1) / 1.1;
-  if (u < 0 || u >= 1) return;
-  for (const [x, z, s] of [[-2.9, -24, 1], [2.9, -21, 0.9], [-2.9, -15, 0.85], [2.9, -9, 0.8], [0, -27.5, 1.2], [-2.9, -5, 0.6]] as const)
-    out.fx.push({ key: `splash${q(u, 30)}`, cw: 800, ch: 800, draw: (p) => fxSplash(p, q(u, 30)), x, y: 2.6 * s, z, w: 7 * s, h: 7 * s }); // base of the drawing on the water line
-};
-export const creakFx = (t: number, pts: V3[], out: Stage, size = 0.8) =>
-  pts.forEach(([x, y, z], i) => {
-    const u = q((t * 1.3 + i * 0.37) % 1, 30);
-    out.fx.push({ key: `creak${u}`, cw: 300, ch: 300, draw: (p) => fxCreak(p, u), x, y, z, w: size, h: size, rot: i * 0.6 - 0.6 });
-  });
-export { FPS };
