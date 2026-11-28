@@ -6,7 +6,7 @@ import { useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
 import { BlendFunction, BloomEffect, ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { World, loadKit } from "./world";
-import { InkPass, noInkFallback } from "./ink";
+import { InkPass, INK_BY_LIGHT, noInkFallback } from "./ink";
 import { LensBlur, GrainEffect } from "./lensblur";
 import { GradeEffect, GRADES, GRADE_STRENGTH, gradeFor } from "./grade";
 import { Kit } from "./build";
@@ -85,12 +85,14 @@ const Inner: React.FC<{ id: number; kit: Kit }> = ({ id, kit }) => {
   target.copy(world.update(id, f, cam, scene));
   noInkFallback(world.root);
   // thin-lens focus: distance along the view axis to the shot's focus point (default: the camera's look target)
-  const d = dofAt(f);
+  const d = dofAt(f, id);
   cam.getWorldDirection(fwd);
   if (d.focus) fpt.set(...d.focus(f)); else fpt.copy(target);
   fx.lens.focus = Math.max(0.3, fpt.sub(cam.position).dot(fwd));
   fx.lens.cInf = d.cInf;
-  gradeFor(fx.grade, SHOTS[id - 1].light);
+  const light = SHOTS[id - 1].light;
+  fx.ink.set(INK_BY_LIGHT[light]);
+  gradeFor(fx.grade, light);
   fx.grain.seed = f; // deterministic per frame
   return (
     <>

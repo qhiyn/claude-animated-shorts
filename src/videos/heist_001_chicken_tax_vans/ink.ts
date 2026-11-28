@@ -24,6 +24,7 @@
 // measured EW 3.7 / 3.2 / 2.6 / 1.5 / 1.1 px at 3 / 12 / 25 / 90 / 200 m (silhouettes) and 2.3 -> 0.9 px (creases).
 import * as THREE from "three";
 import { Pass } from "postprocessing";
+import type { Light } from "./layout";
 
 /** Layer for things that must never be outlined (camera-facing sprites, sky, clouds, smoke). */
 export const NOINK = 3;
@@ -54,6 +55,20 @@ const DEF: Required<InkOptions> = {
   depthLo: 0.01, depthHi: 0.03, angleLo: 35, angleHi: 50, concaveGain: 0.7, // depth jumps from 1 %; creases from 35 deg (roof eaves)
   farOpacity: 0.95, fadeNear: 150, fadeFar: 450,
 };
+
+const dayInk = {
+  color: "#1a1925", creaseScale: 0.37, angleLo: 72, angleHi: 94, concaveGain: 0.28,
+  depthLo: 0.024, depthHi: 0.058, widthNear: 5.1, widthFar: 3.3,
+};
+export const INK_BY_LIGHT = {
+  day: dayInk,
+  golden: { ...dayInk, color: "#24171d", creaseScale: 0.3 },
+  night: {
+    ...dayInk, color: "#0b0c22", creaseScale: 0.65, angleLo: 48, angleHi: 72,
+    concaveGain: 0.55, depthLo: 0.01, depthHi: 0.032, widthNear: 5.6, widthFar: 3.7,
+  },
+  flashback: { ...dayInk, color: "#251a13" },
+} satisfies Record<Light, InkOptions>;
 
 const FS_VERT = /* glsl */ `
 varying vec2 vUv;
