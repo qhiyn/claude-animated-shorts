@@ -154,8 +154,8 @@ export const SPOT = {
   walker: add(LOC.RAMP, -6.5, 0, 6.5),
   /** beats 7-9: Brock on the camera side of the pile, PILE_CLEAR + 0.17 = 2.57 m from LOC.PILE */
   brockPile: add(LOC.PILE, PILE_DIR[0] * BROCK_PILE_D, 0, PILE_DIR[1] * BROCK_PILE_D),
-  /** beat 6: the sad-face card on a front seat of the pile: inside the envelope front edge, below PILE_TOP_Y, facing -z */
-  sad: add(LOC.PILE, 0.25, 0.8, -(PILE_R - 0.2)),
+  /** beat 6: the sad-face card on the hero seat's backrest (build.ts PILE_HERO_SEAT, upright, facing -z) */
+  sad: add(LOC.PILE, 0.43, 1.08, -0.93),
   /** beat 10: officer on the camera (-z) side of LOC.INSPECT_VAN, just ahead of the sliding-door window, peeking back
    *  into the rear seat (van nose +x, rear seat at INSPECT_VAN x - 0.35) */
   officerVan: add(LOC.INSPECT_VAN, 0.3, 0, -1.45),
@@ -377,7 +377,7 @@ const beat6 = (f: number, cam: CamInfo, out: Stage) => {
   const pop = Math.min(1, (f - a + 1) / 3), over = 1 + 0.18 * Math.max(0, 1 - Math.abs(f - a - 3) / 3);
   const tear = q(ramp(f, cue("ride", 6), 14), 15);
   const blinkK = lidAt(f, 77);
-  const s = 0.26 * pop * over;
+  const s = 0.4 * pop * over; // fills most of the hero seat backrest (~0.45 m wide) without overhang
   out.fx.push({ key: `sad${tear}|${blinkK}`, cw: 256, ch: 256, draw: (p) => { fxSadFace(p, tear); }, ...xyz(add(SPOT.sad, 0, 0, -0.04)), w: s, h: s * (blinkK >= 1 ? 0.9 : 1) });
 };
 const BROCK_PILE_FACE = (cam: CamInfo) => sideOf(cam, SPOT.brockPile, LOC.PILE as V3);
