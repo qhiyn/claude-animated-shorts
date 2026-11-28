@@ -10,7 +10,7 @@ import {
   Pen, bodyFront, bodySide, chicken, BROCK, BROCK_SEED, PAJAMAS, WORKERS, CUSTOMS, fxShadow, fxContact, fxBurst, fxSadFace,
   fxTag, fxStamp, fxCash, fxFlashback, fxLedger, Outfit, Expr, FrontOpts, SideOpts,
 } from "./toon";
-import { SHOTS, LOC, DOCK_Y, V3, Light, findWord, SHADES_UP_AT, SLAM_PANEL, SLAM_LEDGER, CLUCK_AT } from "./layout";
+import { SHOTS, LOC, DOCK_Y, V3, Light, findWord, SHADES_UP_AT, SLAM_PANEL, SLAM_LEDGER, CLUCK_AT, PILE_R, PILE_TOP_Y, PILE_CLEAR, inspectVanFrom } from "./layout";
 import { NOINK } from "./ink";
 import { cardShade, blobMaterial, CARD_K } from "./cardshade";
 
@@ -129,42 +129,44 @@ const tier = (d: number): [number, number, number] =>
 
 // ---------------- anchors (exported so world / cam can frame and align props; metres, y up) ----------------
 const add = (a: V3, x: number, y: number, z: number): V3 => [a[0] + x, a[1] + y, a[2] + z];
-/** ASSUMED hero-van geometry (mat box to confirm): van centred on HERO_VAN, length along x with the nose toward -x,
- *  1.9 m wide; the sliding side door opening (1.1 m) on the -z face is centred here (ground level). */
-export const HERO_DOOR: V3 = add(LOC.HERO_VAN, -0.3, 0, -0.95);
-/** rear side window of the hero van that the metal panel slaps over (beat 4), centre of the glass */
-export const HERO_REAR_WIN: V3 = add(LOC.HERO_VAN, 1.45, 1.3, -0.97);
-/** inspected van at the customs gate (beat 10), centre, nose toward +x (the gate); world/mat place a van here */
-export const INSPECT_VAN: V3 = add(LOC.CUSTOMS, -4.5, 0, -0.2);
-/** height of the seat pile's top surface at full count (the beat-14 chicken stands here); world/mat build to it */
-export const PILE_TOP_Y = DOCK_Y + 1.45;
-/** desk top height at LOC.DESK (cash + ledger sit on it) */
+/** hero van (build.ts): nose toward +x (rotation.y = PI/2), sliding door on the -z face over local z -0.92..+0.24,
+ *  i.e. world x HERO_VAN-0.92..+0.24; this is the door opening centre at ground level (world x 31.66, z 7.05). */
+export const HERO_DOOR: V3 = add(LOC.HERO_VAN, -0.34, 0, -0.95);
+/** -z rear quarter window (local z -2.18..-0.92, glass y 1.03..1.67) that the metal panel slaps over in beat 4 */
+export const HERO_REAR_WIN: V3 = add(LOC.HERO_VAN, -1.55, 1.35, -0.97);
+/** desk top height at LOC.DESK (build.ts tabletop y 0.72..0.78) */
 export const DESK_TOP_Y = DOCK_Y + 0.78;
+/** pile anchors follow layout's envelope (PILE_R / PILE_TOP_Y / PILE_CLEAR), never the current mesh */
+const PILE_DIR: [number, number] = (() => { const x = -0.01, z = -1, l = Math.hypot(x, z); return [x / l, z / l]; })(); // toward the beat 7-9 cameras (-z)
+const BROCK_PILE_D = PILE_CLEAR + 0.17;
 export const SPOT = {
   /** beat 1/3/4: worker at the rear edge of the side door, working into the van */
-  door: add(HERO_DOOR, 0.78, 0, -0.32),
+  door: add(HERO_DOOR, 0.82, 0, -0.32),
   /** beat 1: Brock in the foreground, camera side of the van */
   brockVan: add(HERO_DOOR, -0.95, 0, -3.6),
   /** beat 3: Brock watching from the bay floor */
   brockBay: add(HERO_DOOR, -2.3, 0, -2.4),
   /** beat 4: worker pressing the panel over the rear window */
-  panel: add(HERO_REAR_WIN, 0.1, -1.3, -0.52),
-  /** beat 2: marshal at the ramp foot, and a walker on the quay */
-  marshal: add(LOC.RAMP, 4.2, 0, 4.0),
-  walker: add(LOC.RAMP, -3.5, 0, 6.5),
-  /** beats 7-9: Brock beside the pile (camera side) */
-  brockPile: add(LOC.PILE, 1.55, 0, -1.7),
-  /** beat 6: the seat with the sad face: centre of its backrest, facing -z */
-  sad: add(LOC.PILE, 0.3, 1.0, -0.95),
-  /** beat 10: officer at the inspected van's rear side window */
-  officerVan: add(INSPECT_VAN, -0.9, 0, -1.5),
-  /** beat 11: Brock in front of the booth */
-  brockGate: add(LOC.CUSTOMS, -1.8, 0, -2.4),
+  panel: add(HERO_REAR_WIN, -0.1, -1.35, -0.55),
+  /** beat 2: marshal beside the ramp foot and a walker on the quay, both >= 2 m clear of the ramp-van lanes (world.ts:
+   *  vans end at RAMP x + (i-2)*3.4, i.e. lanes x 3.65..12.35 relative -4.35..+4.35 incl. the 0.95 m half width) */
+  marshal: add(LOC.RAMP, 6.6, 0, 3.0),
+  walker: add(LOC.RAMP, -6.5, 0, 6.5),
+  /** beats 7-9: Brock on the camera side of the pile, PILE_CLEAR + 0.17 = 2.57 m from LOC.PILE */
+  brockPile: add(LOC.PILE, PILE_DIR[0] * BROCK_PILE_D, 0, PILE_DIR[1] * BROCK_PILE_D),
+  /** beat 6: the sad-face card on a front seat of the pile: inside the envelope front edge, below PILE_TOP_Y, facing -z */
+  sad: add(LOC.PILE, 0.25, 0.8, -(PILE_R - 0.2)),
+  /** beat 10: officer on the camera (-z) side of LOC.INSPECT_VAN, just ahead of the sliding-door window, peeking back
+   *  into the rear seat (van nose +x, rear seat at INSPECT_VAN x - 0.35) */
+  officerVan: add(LOC.INSPECT_VAN, 0.3, 0, -1.45),
+  /** beat 11: Brock in the gate lane in front of the booth (booth z 22.4-24.4, barrier lane z 17.5-21.8) */
+  brockGate: add(LOC.CUSTOMS, -0.5, 0, -1.4),
   /** beat 12: officer behind the desk, Brock in front of it */
   officerDesk: add(LOC.DESK, 0.45, 0, 0.7),
   brockDesk: add(LOC.DESK, -1.15, 0, -0.8),
-  /** beat 13: the sepia flashback card (centre), beat 14: the chicken's feet */
-  flashback: add(LOC.CUSTOMS, 0, 1.75, -2.6),
+  /** beat 13: the sepia card centred over LOC.FLASHBACK (x/z; centre 1.4 m up so its 2 m height clears the ground);
+   *  beat 14: the chicken's feet on the envelope top */
+  flashback: add(LOC.FLASHBACK, 0, 1.4, 0),
   chicken: [LOC.PILE[0], PILE_TOP_Y, LOC.PILE[2]] as V3,
 };
 
@@ -326,8 +328,8 @@ const beat2 = (f: number, cam: CamInfo, out: Stage) => {
   // marshal waves the vans off the ramp (front view, wave arm outside the head); a second worker walks the quay
   const wv = q(Math.sin((f / FPS) * 7.5), 12);
   workerAt(cam, f, out, 2, W(1).o, W(1).okey, SPOT.marshal, { kind: "front", fo: { wave: wv, expr: "neutral", facing: 0 } });
-  const t = (f - S(2).a) / FPS, at = add(SPOT.walker, 1.0 * t, 0, 0);
-  workerAt(cam, f, out, 3, W(2).o, W(2).okey, at, { kind: "side", to: add(at, 1, 0, 0), so: { mode: "march", phase: q((t * 1.0 / 1.4) % 1, 30), stomp: 0.55, stride: 0.6 } });
+  const t = (f - S(2).a) / FPS, at = add(SPOT.walker, -1.0 * t, 0, 0); // walks away from the lanes (-x)
+  workerAt(cam, f, out, 3, W(2).o, W(2).okey, at, { kind: "side", to: add(at, -1, 0, 0), so: { mode: "march", phase: q((t * 1.0 / 1.4) % 1, 30), stomp: 0.55, stride: 0.6 } });
 };
 const beat3 = (f: number, cam: CamInfo, out: Stage) => {
   // reach in until the van's seat flag drops (layout heroVanAt), then lift the seat out and step back with it
@@ -403,7 +405,7 @@ const beat9 = (f: number, cam: CamInfo, out: Stage) => {
   const expr: Expr = f < up ? "stern" : f < cue("America", 9) ? "shock" : "smile";
   placeBrock(cam, f, out, ...SPOT.brockPile, { expr, shades: sh });
   const R = cam.right, B = SPOT.brockPile, tw = tmp.set(B[0] - cam.pos.x, 0, B[2] - cam.pos.z).normalize().clone();
-  const tags: [string, string, number, number][] = [["25%", "#C9302A", cue("twenty-five", 9), -0.44], ["2.5%", "#2E8B57", cue("half", 9), 0.44]];
+  const tags: [string, string, number, number][] = [["25%", "#C9302A", cue("twenty-five", 9), -0.4], ["2.5%", "#2E8B57", cue("half", 9), 0.4]];
   for (const [txt, col, a, s] of tags) {
     const sw = tagSwing(f, a);
     if (!sw) continue;
@@ -418,15 +420,22 @@ const beat10 = (f: number, cam: CamInfo, out: Stage) => {
   const raise = n < -8 ? 0 : n < -2 ? smooth((n + 8) / 6) : n < 0 ? 1 - smooth((n + 2) / 2) : 0;
   const hands: [[number, number], [number, number]] = [[0.42 + 0.06 * raise, 0.36 - 0.42 * raise], [0.36, 0.38]];
   const so: SideOpts = { lean: 10 + 16 * peek, hands, held: { kind: "clipstamp", k: n >= 0 ? 1 : 0 }, expr: n >= 0 ? "stern" : "neutral" };
-  workerAt(cam, f, out, 9, CUSTOMS, "cust", SPOT.officerVan, { kind: "side", to: add(INSPECT_VAN, -0.9, 0, 0), so });
+  // peek target: the van's rear seat through the sliding-door glass (the van is parked there from inspectVanFrom())
+  const seat = add(LOC.INSPECT_VAN, -0.35, 0, 0), to = f >= inspectVanFrom() ? seat : add(SPOT.officerVan, 0, 0, 1);
+  workerAt(cam, f, out, 9, CUSTOMS, "cust", SPOT.officerVan, { kind: "side", to, so });
   if (n >= 0) {
     // the stamp impression, big enough to read at phone size, slapped onto the clipboard: 3 f overshoot then hold
-    const s = 1 + 0.35 * Math.max(0, 1 - n / 3), mir = facesLeft(cam, SPOT.officerVan, INSPECT_VAN) ? -1 : 1;
+    // R2 #6: sized to the camera distance so it spans >= 32 % of the frame width at any fov <= 45 deg
+    // (0.32 x 2 d tan 22.5 x 9/16 = 0.149 d), never smaller than 0.95 m; centred on the clipboard, face-on
+    const s = 1 + 0.35 * Math.max(0, 1 - n / 3), mir = facesLeft(cam, SPOT.officerVan, seat) ? -1 : 1;
     const at = add(SPOT.officerVan, 0, 1.05, 0);
     const R = cam.right, tw = tmp.copy(cam.pos).sub(new THREE.Vector3(...at)).setY(0).normalize();
-    out.fx.push({ key: "stamp", cw: 760, ch: 300, draw: fxStamp, x: at[0] + R.x * 0.32 * mir + tw.x * 0.35, y: at[1], z: at[2] + R.z * 0.32 * mir + tw.z * 0.35, w: 0.95 * s, h: 0.375 * s });
+    const d = cam.pos.distanceTo(new THREE.Vector3(...at)), W0 = Math.max(0.95, STAMP_FRAC * d);
+    out.fx.push({ key: "stamp", cw: 760, ch: 300, draw: fxStamp, x: at[0] + R.x * 0.32 * mir + tw.x * 0.35, y: at[1] + 0.1 * W0, z: at[2] + R.z * 0.32 * mir + tw.z * 0.35, w: W0 * s, h: W0 * 0.395 * s });
   }
 };
+/** stamp width per metre of camera distance (see beat10) */
+export const STAMP_FRAC = 0.149;
 const beat11 = (f: number, cam: CamInfo, out: Stage) => {
   // suit -> pajamas: a 6-frame card flip, edge-on 3 f before "pajamas" lands, so the new card faces camera on the word
   const pj = cue("pajamas", 11), a = pj - 6, u = clamp01((f - a) / 6);

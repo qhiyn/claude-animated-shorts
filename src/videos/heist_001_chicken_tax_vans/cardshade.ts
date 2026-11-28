@@ -57,17 +57,36 @@ vec3 outgoingLight = diffuseColor.rgb * tintK;
   #endif
 }
 #endif
+#ifdef USE_MAP
+{
+  // NIGHT SKIN CLAMP (review R2 #17): the blue moon tint x warm skin read lavender / magenta (hue 259-308). Skin texels in
+  // the head zone keep their shaded luminance but take a fixed cool moon-white chroma, so faces stay near-white with a
+  // blue cast whatever the skin tone. Skin = warm, mid-saturated albedo (gold, yellow hats, white feathers, shirts fail).
+  vec3 dc = diffuseColor.rgb;
+  float gr = dc.g / max( dc.r, 1e-3 ), br = dc.b / max( dc.r, 1e-3 );
+  float skinN = smoothstep( 0.2, 0.3, dc.r ) * smoothstep( 0.4, 0.46, gr ) * ( 1.0 - smoothstep( 0.86, 0.92, gr ) )
+    * smoothstep( 0.16, 0.22, br ) * ( 1.0 - smoothstep( 0.66, 0.74, br ) );
+  float headN = smoothstep( 0.565, 0.6, vMapUv.y );
+  float Ln = dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) );
+  vec3 moon = uMoonGain * Ln * uMoonSkin / dot( uMoonSkin, vec3( 0.2126, 0.7152, 0.0722 ) );
+  outgoingLight = mix( outgoingLight, moon, wNight * skinN * headN * uMoonK );
+}
+#endif
 `;
 
 const DECL = "#include <common>\nuniform vec3 uCharTint; uniform float uCharShade; uniform float uGrad; uniform float uBodyGrad; uniform vec3 uSideTint;"
   + " uniform float uGradK; uniform float uGradKB; uniform float uTintK; uniform float uNorm; uniform float uGain; uniform float uPx;"
-  + " uniform float uTintKN; uniform float uGainN;";
+  + " uniform float uTintKN; uniform float uGainN; uniform vec3 uMoonSkin; uniform float uMoonK; uniform float uMoonGain;";
 /** card-only constants (not per light): gradient share, tint share, overall gain (calibrated: faces ~.93 V) */
 /** night (blue-dominant uCharTint: b - r > 0.3..0.7) gets its own tint share and gain: faces must read bright and
  *  scene-tinted under the moon (reference V ~.98, HSV sat ~.21), not grey-pink. Day and golden are unaffected (b - r < 0). */
 export const TINT_K_NIGHT = 0.8, GAIN_NIGHT = 1.7;
+/** night skin clamp (R2 #17): face chroma at night = this cool moon-white (linear, luminance kept), blended by MOON_K.
+ *  Tuned on stills so faces measure V ~.98, sat ~.2, hue ~215-230 after the night grade (was 259 / 308). */
+export const MOON_SKIN: [number, number, number] = [0.72, 0.9, 1.2], MOON_K = 0.92, MOON_GAIN = 1.07;
 export const CARD_K = { uGradK: { value: GRAD_K }, uGradKB: { value: GRAD_KB }, uTintK: { value: TINT_K }, uNorm: { value: 0.7 }, uGain: { value: 1.03 }, uPx: { value: 0.5 },
-  uTintKN: { value: TINT_K_NIGHT }, uGainN: { value: GAIN_NIGHT } }; // uPx = render height / 1920 (set per draw in cast.ts)
+  uTintKN: { value: TINT_K_NIGHT }, uGainN: { value: GAIN_NIGHT },
+  uMoonSkin: { value: new THREE.Vector3(...MOON_SKIN) }, uMoonK: { value: MOON_K }, uMoonGain: { value: MOON_GAIN } }; // uPx = render height / 1920 (set per draw in cast.ts)
 
 /** MeshLambertMaterial -> lit card: no emissive, scene tint, bright floor, side gradient toward the sun. */
 export function cardShade(m: THREE.MeshLambertMaterial) {
@@ -79,7 +98,7 @@ export function cardShade(m: THREE.MeshLambertMaterial) {
       .replace("#include <lights_fragment_begin>", "float sunVis = 1.0;\n" + LFB)
       .replace("vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;", CARD);
   };
-  m.customProgramCacheKey = () => "card10";
+  m.customProgramCacheKey = () => "card12";
   return m;
 }
 
