@@ -4,13 +4,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { staticFile } from "remotion";
-import { Kit, KIT_FILES, buildPort } from "./build";
+import { Kit, KIT_FILES, buildPort, kitClone } from "./build";
 import { waterNear, waterFar, cloudHD } from "./paint";
 import { LIGHTS, LOOK, LightPreset, LightKey } from "./lights";
 import { TONE, CHAR, LFB, twoTone, untone } from "./shade";
 import { NOINK } from "./ink";
 import { Pool, Actor, Fx, stage } from "./cast";
-import { DOCK_Y, LOC, NIGHT_AT, PortSet, SHOTS, ShotDef, V3, barrierAt, heroVanAt, pileCount, rampVanAt } from "./layout";
+import { DOCK_Y, LOC, NIGHT_AT, PortSet, SHOTS, ShotDef, V3, barrierAt, heroVanAt, inspectVanFrom, pileCount, rampVanAt } from "./layout";
 import { camAt, FOREGROUND } from "./story";
 
 const FPS = 30;
@@ -91,8 +91,10 @@ const boxBlocked = (rays: Ray[], x: number, y0: number, z: number, hx: number, y
     return t0 <= t1;
   });
 
-/** per-shot sun overrides when a shot benefits from clearer side/front modelling */
-const SUN_SHOT: Record<number, { az?: number; el?: number }> = { 2: { az: 65, el: 44 }, 5: { az: 80, el: 50 } };
+/** per-shot sun overrides when a shot benefits from clearer side/front modelling (streams into open -x/-z bay in Beats 1,3,4) */
+const SUN_SHOT: Record<number, { az?: number; el?: number }> = {
+  1: { az: 125, el: 22 }, 2: { az: 65, el: 44 }, 3: { az: -140, el: 22 }, 4: { az: 125, el: 22 }, 5: { az: 80, el: 50 },
+};
 
 const seedRng = (seed: number) => {
   let s = (seed * 9301 + 49297) % 233280 || 1;
@@ -113,6 +115,11 @@ export class World {
   private sunCache = new Map<number, THREE.Vector3>();
   private cloudMaps: Record<LightKey, THREE.Texture[]>;
   private nightAccents = new THREE.Group();
+  private skylineGroup = new THREE.Group();
+  private flashbackGroup = new THREE.Group();
+  private waterMesh: THREE.Mesh;
+  private apron: THREE.Mesh;
+  private portBulbs: { mat: THREE.MeshBasicMaterial; day: THREE.Color }[] = [];
   private fgs: { o: THREE.Object3D; a: number; b: number }[] = [];
   private clouds: THREE.Mesh[] = [];
   private frustum = new THREE.Frustum();
@@ -190,33 +197,32 @@ export class World {
         .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n  reflectedLight.directDiffuse = diffuseColor.rgb * mix(wShade, vec3(1.0), sunVis);\n  reflectedLight.indirectDiffuse = vec3(0.0);");
     };
     waterM.customProgramCacheKey = () => "harbourWater1";
-    const waterMesh = new THREE.Mesh(quadUp(-900, 900, -900, -6, 1, 1, 0), waterM);
-    waterMesh.receiveShadow = true;
-    waterMesh.layers.set(NOINK); // keep water surface free of edge-ink noise; ship/quay silhouette ink still outlines against water
-    R.add(waterMesh);
+    this.waterMesh = new THREE.Mesh(quadUp(-900, 900, -900, -6, 1, 1, 0), waterM);
+    this.waterMesh.receiveShadow = true;
+    this.waterMesh.layers.set(NOINK); // keep water surface free of edge-ink noise; ship/quay silhouette ink still outlines against water
+    R.add(this.waterMesh);
 
     // Lower apron skirt beneath buildPort's quay slab (y = DOCK_Y - 0.08) so distant views never hit void
     const apronM = twoTone(new THREE.MeshLambertMaterial({ color: "#b6b1a6" }));
-    const apron = new THREE.Mesh(quadUp(-900, 900, -6, 900, 1, 1, DOCK_Y - 0.08), apronM);
-    apron.receiveShadow = true;
-    R.add(apron);
+    this.apron = new THREE.Mesh(quadUp(-900, 900, -6, 900, 1, 1, DOCK_Y - 0.08), apronM);
+    this.apron.receiveShadow = true;
+    R.add(this.apron);
 
     // ---- PortSet (quay, ship, vans, seat pile, customs booth/desk/barrier) ----
     this.port = buildPort(kit);
     R.add(this.port.root);
 
-    // ---- sight-line culling & distant harbour skyline / coastal hills for depth ----
+    // ---- sight-line culling & distant harbour skyline / coastal hills / night accents / flashback stage ----
     const rays = sightLines();
     this.buildSkylineAndHills(R, rays);
     this.buildNightAccents(R, rays);
+    this.buildFlashbackBackdrop(R);
 
     // ---- optional near foreground framing props from story.ts ----
     for (const fg of FOREGROUND) {
-      const src = kit[fg.kit];
-      if (!src) continue;
-      const o = src.clone();
+      const o = kitClone(kit, fg.kit, fg.s ?? 1);
+      if (!o) continue;
       o.position.set(...fg.pos); o.rotation.y = fg.yaw ?? 0;
-      if (fg.s) o.scale.setScalar(fg.s);
       o.visible = false;
       this.fgs.push({ o, a: fg.a, b: fg.b });
       R.add(o);
@@ -232,9 +238,10 @@ export class World {
     );
     const craneMat = twoTone(new THREE.MeshLambertMaterial({ color: "#c45a45" }));
 
-    const skyGroup = new THREE.Group();
+    const skyGroup = this.skylineGroup;
+    const nearFb = (x: number, z: number) => Math.hypot(x - LOC.FLASHBACK[0], z - LOC.FLASHBACK[2]) < 120;
     const addBox = (x: number, y0: number, z: number, w: number, h: number, d: number, m: THREE.Material) => {
-      if (boxBlocked(rays, x, y0, z, w * 0.5, y0 + h, d * 0.5)) return;
+      if (nearFb(x, z) || boxBlocked(rays, x, y0, z, w * 0.5, y0 + h, d * 0.5)) return;
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
       mesh.position.set(x, y0 + h * 0.5, z);
       mesh.castShadow = false; mesh.receiveShadow = true;
@@ -272,13 +279,60 @@ export class World {
     for (let i = 0; i < 14; i++) {
       const x = -380 + i * 58 + (r() - 0.5) * 20, z = 300 + r() * 90;
       const rad = 50 + r() * 45, h = 24 + r() * 30;
-      if (boxBlocked(rays, x, DOCK_Y, z, rad, DOCK_Y + h, rad)) continue;
+      if (nearFb(x, z) || boxBlocked(rays, x, DOCK_Y, z, rad, DOCK_Y + h, rad)) continue;
       const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 7), i % 2 ? hillMat : farHillMat);
       hill.position.set(x, DOCK_Y + h * 0.45, z);
       hill.scale.set(1.4, 1, 0.8);
       skyGroup.add(hill);
     }
     R.add(skyGroup);
+  }
+
+  private buildFlashbackBackdrop(R: THREE.Group) {
+    const [fx, fy, fz] = LOC.FLASHBACK;
+    this.flashbackGroup.visible = false;
+    const paperTex = ctexLocal(512, 512, (g) => {
+      const r = seedRng(1964);
+      const gr = g.createLinearGradient(0, 0, 0, 512);
+      gr.addColorStop(0, "#d7be98"); gr.addColorStop(0.65, "#e2cba4"); gr.addColorStop(1, "#c7ab80");
+      g.fillStyle = gr; g.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 18; i++) {
+        const x = r() * 512, y = r() * 512, rad = 45 + r() * 110;
+        const rg = g.createRadialGradient(x, y, 0, x, y, rad);
+        const warm = r() < 0.5 ? "168,132,88" : "248,236,210";
+        rg.addColorStop(0, `rgba(${warm},0.08)`); rg.addColorStop(1, `rgba(${warm},0)`);
+        g.fillStyle = rg; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+      }
+    });
+    const floorTex = ctexLocal(512, 512, (g) => {
+      const r = seedRng(64);
+      g.fillStyle = "#b7986c"; g.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 16; i++) {
+        const x = r() * 512, y = r() * 512, rad = 40 + r() * 100;
+        const rg = g.createRadialGradient(x, y, 0, x, y, rad);
+        rg.addColorStop(0, r() < 0.5 ? "rgba(120,90,56,0.10)" : "rgba(220,192,148,0.08)");
+        rg.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = rg; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+      }
+    });
+    const wallM = twoTone(new THREE.MeshLambertMaterial({ map: paperTex }));
+    const floorM = twoTone(new THREE.MeshLambertMaterial({ map: floorTex }));
+
+    const floor = new THREE.Mesh(quadUp(fx - 70, fx + 70, fz - 70, fz + 70, 4, 4, fy + 0.01), floorM);
+    floor.receiveShadow = true; floor.layers.set(NOINK);
+
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(140, 54), wallM);
+    wall.position.set(fx, fy + 25, fz + 10);
+    wall.receiveShadow = true; wall.layers.set(NOINK);
+
+    const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(140, 54), wallM);
+    leftWall.position.set(fx - 55, fy + 25, fz); leftWall.rotation.y = Math.PI / 2; leftWall.layers.set(NOINK);
+
+    const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(140, 54), wallM);
+    rightWall.position.set(fx + 55, fy + 25, fz); rightWall.rotation.y = -Math.PI / 2; rightWall.layers.set(NOINK);
+
+    this.flashbackGroup.add(floor, wall, leftWall, rightWall);
+    R.add(this.flashbackGroup);
   }
 
   private buildNightAccents(R: THREE.Group, rays: Ray[]) {
@@ -295,14 +349,14 @@ export class World {
     });
     const winGlowM = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.9, 1.85, 0.68), fog: true });
 
-    const addSodiumLamp = (x: number, z: number, armDir = 1) => {
-      if (boxBlocked(rays, x, DOCK_Y, z, 0.5, DOCK_Y + 7.2, 0.5, true)) return;
-      const pole = new THREE.Mesh(poleG, poleMat);
-      pole.position.set(x, DOCK_Y + 3.4, z);
+    const addSodiumLamp = (x: number, z: number, armDir = 1, h = 6.8) => {
+      if (boxBlocked(rays, x, DOCK_Y, z, 0.5, DOCK_Y + h + 0.4, 0.5, true)) return;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.15, h, 6), poleMat);
+      pole.position.set(x, DOCK_Y + h * 0.5, z);
       const arm = new THREE.Mesh(armG, poleMat);
-      arm.position.set(x, DOCK_Y + 6.75, z + armDir * 0.6);
+      arm.position.set(x, DOCK_Y + h - 0.05, z + armDir * 0.6);
       arm.rotation.y = Math.PI / 2;
-      const bx = x, by = DOCK_Y + 6.62, bz = z + armDir * 1.15;
+      const bx = x, by = DOCK_Y + h - 0.18, bz = z + armDir * 1.15;
       const bulb = new THREE.Mesh(bulbG, sodiumBulbM);
       bulb.position.set(bx, by, bz); bulb.layers.set(NOINK);
       const halo = new THREE.Sprite(sodiumHaloM);
@@ -312,7 +366,31 @@ export class World {
 
     // Quay apron sodium lamps along z = -4.6 and quay road lamps along yard/bay/customs
     for (let x = -72; x <= 84; x += 24) addSodiumLamp(x, -4.6, 1);
-    for (const [x, z] of [[-42, 10], [-14, 10], [16, 10], [48, 10], [56, 26], [72, 26], [56, 12], [-10, 22]]) addSodiumLamp(x, z, -1);
+    for (const [x, z] of [[-42, 10], [-14, 10], [16, 10], [48, 10], [56, 26], [72, 26], [-10, 22]]) addSodiumLamp(x, z, -1);
+    // Pile-area yard sodium lamp (framed beside the seat pile in Beats 9 & 14)
+    addSodiumLamp(-6.8, 24.2, -1, 4.6);
+
+    // Upgrade buildPort's own lamp bulbs with warm additive halos at night
+    this.port.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.name !== "portLampBulb") return;
+      const mat = m.material as THREE.MeshBasicMaterial;
+      this.portBulbs.push({ mat, day: mat.color.clone() });
+      const wp = new THREE.Vector3();
+      m.getWorldPosition(wp);
+      const halo = new THREE.Sprite(sodiumHaloM);
+      halo.position.copy(wp); halo.scale.setScalar(3.0); halo.renderOrder = 5; halo.layers.set(NOINK);
+      this.nightAccents.add(halo);
+    });
+
+    // Warm lit distant yard-office window on the container wall behind LOC.PILE (visible in night shots 9/14)
+    if (!boxBlocked(rays, -1.6, DOCK_Y + 3.2, 49.4, 1.2, DOCK_Y + 4.4, 0.4, true)) {
+      const yWin = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.95), winGlowM);
+      yWin.position.set(-1.6, DOCK_Y + 3.8, 49.4); yWin.rotation.y = Math.PI; yWin.layers.set(NOINK);
+      const yHalo = new THREE.Sprite(sodiumHaloM);
+      yHalo.position.set(-1.6, DOCK_Y + 3.8, 49.3); yHalo.scale.setScalar(3.2); yHalo.renderOrder = 5; yHalo.layers.set(NOINK);
+      this.nightAccents.add(yWin, yHalo);
+    }
 
     // Warm lit shed bay work-lights (BAY) and customs booth/desk window/lamp glow (CUSTOMS, DESK)
     const bayBulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), sodiumBulbM);
@@ -407,7 +485,18 @@ export class World {
     untone(L.fog, this.fog.color); this.fog.near = L.fogNear; this.fog.far = L.fogFar;
     scene.fog = this.fog; scene.background = null;
 
+    const isFb = light === "flashback";
+    this.port.root.visible = !isFb;
+    this.skylineGroup.visible = !isFb;
+    this.waterMesh.visible = !isFb;
+    this.apron.visible = !isFb;
+    this.flashbackGroup.visible = isFb;
+
     this.nightAccents.visible = light === "night";
+    for (const b of this.portBulbs) {
+      if (light === "night") b.mat.color.setRGB(4.2, 2.5, 0.85);
+      else b.mat.color.copy(b.day);
+    }
     const showDisc = light === "golden" || light === "night";
     this.sunDisc.visible = this.sunHalo.visible = showDisc;
     if (showDisc) {
@@ -416,11 +505,12 @@ export class World {
       const sc2 = (this.sunDisc.material as THREE.SpriteMaterial).color;
       if (light === "night") sc2.setRGB(4.0, 4.4, 5.6); else sc2.setRGB(6.0, 4.4, 2.4);
       this.sunHalo.position.copy(this.sunDisc.position);
-      this.sunHalo.scale.setScalar(2 * 900 * Math.tan(THREE.MathUtils.degToRad(light === "night" ? 18 : 24)));
-      (this.sunHalo.material as THREE.SpriteMaterial).color.set(L.sunDisc).multiplyScalar(light === "night" ? 1.35 : 1.3);
+      this.sunHalo.scale.setScalar(2 * 900 * Math.tan(THREE.MathUtils.degToRad(light === "night" ? 12 : 24)));
+      (this.sunHalo.material as THREE.SpriteMaterial).color.set(L.sunDisc).multiplyScalar(light === "night" ? 0.72 : 1.3);
     }
     for (let i = 0; i < this.clouds.length; i++) {
       const m = this.clouds[i], mat = m.material as THREE.MeshBasicMaterial;
+      m.visible = !isFb;
       m.lookAt(cam.position.x, m.position.y, cam.position.z);
       mat.map = this.cloudMaps[light][i % 4];
     }
@@ -432,7 +522,7 @@ export class World {
     W.wShade.value.set(...wc.shade); W.wTime.value = t;
 
     // ---- foreground framing objects ----
-    for (const g of this.fgs) g.o.visible = f >= g.a && f < g.b && g.a < s.b && g.b > s.a;
+    for (const g of this.fgs) g.o.visible = !isFb && f >= g.a && f < g.b && g.a < s.b && g.b > s.a;
 
     // ---- PortSet dynamic handles (layout.ts contract) ----
     const hv = heroVanAt(f), hero = this.port.vans[0];
@@ -442,9 +532,16 @@ export class World {
       hero.setBelts(hv.belts);
       hero.setPanels(hv.panels);
     }
+    const inspectAt = inspectVanFrom();
     for (let i = 1; i <= 3; i++) {
       const rv = this.port.vans[i];
       if (!rv) continue;
+      if (i === 1 && f >= inspectAt) {
+        rv.setRearSeat(true); rv.setBelts(true); rv.setPanels(0); rv.setDoorOpen(0);
+        rv.root.position.set(...LOC.INSPECT_VAN);
+        rv.root.rotation.set(0, Math.PI / 2, 0);
+        continue;
+      }
       const u = rampVanAt(i, f);
       rv.setRearSeat(true); rv.setBelts(true); rv.setPanels(0); rv.setDoorOpen(0);
       if (u <= 0.55) {
@@ -463,11 +560,7 @@ export class World {
 
     // ---- cast + fx ----
     const right = V(0, 0, 0).setFromMatrixColumn(cam.matrixWorld, 0);
-    const savedLight = s.light;
-    if ((savedLight as string) === "flashback") (s as { light: string }).light = "golden";
-    let st: ReturnType<typeof stage>;
-    try { st = stage(id, f, { pos: cam.position, right, sun: sunDir }); }
-    finally { (s as { light: string }).light = savedLight; }
+    const st = stage(id, f, { pos: cam.position, right, sun: sunDir });
 
     this.frustum.setFromProjectionMatrix(this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     const tint = light === "golden" ? "#ffcf9e" : light === "night" ? "#d6d4f7" : light === "flashback" ? "#f2dfc0" : "#ffffff";

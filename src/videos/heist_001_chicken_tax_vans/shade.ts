@@ -39,16 +39,35 @@ const TWO_TONE = /* glsl */ `
   reflectedLight.directDiffuse = alb * ( mix( uShadeCol, lit, sunTerm ) * skyK + uBounce * facing * clamp( 1.0 - dot( geometryNormal, upV ), 0.0, 1.0 ) * ( 1.0 - sunTerm ) )
     + uShadeLift * LIFT_K * ( 1.0 - sunTerm );
   if ( uWinGlow > 0.0 ) {
-    // Select painted window glass (#5761a8..#8d9cdb and glints), excluding blue paint (G > 1.45*R) and dark slate (B < 1.32*G)
-    float isWin = step( 0.28, diffuseColor.b ) * step( diffuseColor.g * 1.32, diffuseColor.b )
-      * step( diffuseColor.r * 1.35, diffuseColor.b ) * step( diffuseColor.g, diffuseColor.r * 1.45 );
-    if ( isWin > 0.5 ) {
-      vec3 cell = floor( vec3( vToneWP.x * 0.45 + 0.25, vToneWP.y * 0.357, vToneWP.z * 0.45 + 0.25 ) );
-      float h = fract( sin( dot( cell, vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
-      if ( h > 0.30 ) {
-        float warmTone = fract( h * 13.37 );
-        vec3 glow = mix( vec3( 2.8, 1.7, 0.52 ), vec3( 3.2, 2.25, 0.95 ), warmTone ); // HDR > 1.0 for sodium/amber window bloom
-        reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, glow, uWinGlow );
+    // Warm sodium & lamp light pools at night (customs canopy/desk, pile yard lamp, bay, quay ramp, road lamps)
+    float upPool = 0.60 + 0.40 * ( 0.5 + 0.5 * dot( geometryNormal, upV ) );
+    vec3 d0 = vToneWP - vec3( 62.0, 5.4, 20.0 );
+    vec3 d1 = vToneWP - vec3( 66.6, 3.1, 24.1 );
+    vec3 d2 = vToneWP - vec3( -5.2, 5.0, 16.5 );
+    vec3 d3 = vToneWP - vec3( 34.0, 6.2, 8.0 );
+    vec3 d4 = vToneWP - vec3( 8.0, 7.6, -3.0 );
+    vec3 d5 = vToneWP - vec3( 16.0, 9.0, 31.5 );
+    vec3 d6 = vToneWP - vec3( -16.0, 9.0, 31.5 );
+    vec3 warmPool = vec3( 1.15, 0.58, 0.18 ) * exp( -dot( d0, d0 ) / 38.0 )
+                  + vec3( 1.45, 0.78, 0.24 ) * exp( -dot( d1, d1 ) / 8.5 )
+                  + vec3( 1.55, 0.62, 0.12 ) * exp( -dot( d2, d2 ) / 18.0 )
+                  + vec3( 1.00, 0.54, 0.18 ) * exp( -dot( d3, d3 ) / 42.0 )
+                  + vec3( 0.95, 0.50, 0.16 ) * exp( -dot( d4, d4 ) / 48.0 )
+                  + vec3( 0.95, 0.50, 0.16 ) * exp( -dot( d5, d5 ) / 48.0 )
+                  + vec3( 0.95, 0.50, 0.16 ) * exp( -dot( d6, d6 ) / 48.0 );
+    reflectedLight.directDiffuse += alb * warmPool * upPool * uWinGlow;
+    if ( ALLOW_WIN > 0 ) {
+      // Select painted window glass (#5761a8..#8d9cdb and glints), excluding blue paint (G > 1.45*R) and dark slate (B < 1.32*G)
+      float isWin = step( 0.28, diffuseColor.b ) * step( diffuseColor.g * 1.32, diffuseColor.b )
+        * step( diffuseColor.r * 1.35, diffuseColor.b ) * step( diffuseColor.g, diffuseColor.r * 1.45 );
+      if ( isWin > 0.5 ) {
+        vec3 cell = floor( vec3( vToneWP.x * 0.45 + 0.25, vToneWP.y * 0.357, vToneWP.z * 0.45 + 0.25 ) );
+        float h = fract( sin( dot( cell, vec3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
+        if ( h > 0.30 ) {
+          float warmTone = fract( h * 13.37 );
+          vec3 glow = mix( vec3( 2.8, 1.7, 0.52 ), vec3( 3.2, 2.25, 0.95 ), warmTone ); // HDR > 1.0 for sodium/amber window bloom
+          reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, glow, uWinGlow );
+        }
       }
     }
   }
@@ -69,11 +88,11 @@ export function twoTone<T extends THREE.MeshLambertMaterial | THREE.MeshPhongMat
       .replace("#include <common>", "#include <common>\nvarying vec3 vToneWP;")
       .replace("#include <project_vertex>", "#include <project_vertex>\nvToneWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", DECL + `\n#define LIFT_K ${liftK.toFixed(3)}\n${allowWin ? "#define ALLOW_WIN 1" : ""}`)
+      .replace("#include <common>", DECL + `\n#define LIFT_K ${liftK.toFixed(3)}\n#define ALLOW_WIN ${allowWin ? 1 : 0}`)
       .replace("#include <lights_fragment_begin>", "float sunVis = 1.0;\n" + LFB)
-      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + (allowWin ? TWO_TONE : TWO_TONE.replace("if ( uWinGlow > 0.0 )", "if ( false )")));
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + TWO_TONE);
   };
-  m.customProgramCacheKey = () => `twoTone6_${liftK.toFixed(3)}_${allowWin ? 1 : 0}`;
+  m.customProgramCacheKey = () => `twoTone7_${liftK.toFixed(3)}_${allowWin ? 1 : 0}`;
   return m;
 }
 

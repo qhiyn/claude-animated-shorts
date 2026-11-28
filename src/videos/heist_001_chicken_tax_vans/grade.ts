@@ -134,30 +134,30 @@ export class GradeEffect extends Effect {
 
 /** Harbour presets per light (starting from bridge_world round-2 presets, tuned on heist_001 stills). */
 export const GRADE_DAY2: GradeParams = {
-  ky: [0.025, 0.12, 0.30, 0.58, 0.835, 0.955, 1],
-  sat: [1.08, 1.24, 1.22],
-  tintS: [0.008, 0.012], tintM: [0.005, 0], tintH: [0.006, 0],
-  vig: [0.12, 0.45],
+  ky: [0.032, 0.155, 0.365, 0.655, 0.880, 0.964, 1],
+  sat: [1.10, 1.42, 1.48],
+  tintS: [0.005, -0.004], tintM: [0, 0], tintH: [-0.010, 0.005],
+  vig: [0.10, 0.48],
 };
 export const GRADE_GOLDEN2: GradeParams = {
-  ky: [0.03, 0.15, 0.36, 0.66, 0.865, 0.955, 1],
-  sat: [0.88, 0.95, 1.15],
-  tintS: [0.016, 0.012], tintM: [0, 0], tintH: [-0.012, 0.006],
-  vig: [0.18, 0.4],
+  ky: [0.038, 0.195, 0.440, 0.720, 0.890, 0.965, 1],
+  sat: [0.92, 1.06, 1.24],
+  tintS: [0.014, 0.006], tintM: [-0.010, 0.006], tintH: [-0.014, 0.008],
+  vig: [0.22, 0.38],
 };
 // Night preset (grade.md 2: ref night Y' p5=0.087, p50=0.243, p99=0.817, black pt 9,10,38, shadow hue 239 deg, vig corner/centre 0.461)
 export const GRADE_NIGHT: GradeParams = {
-  ky: [0.024, 0.092, 0.22, 0.46, 0.76, 0.92, 1],
-  sat: [1.08, 1.20, 1.06],
-  tintS: [0.022, 0.004], tintM: [0.012, 0.002], tintH: [0, 0],
-  vig: [0.30, 0.36],
+  ky: [0.042, 0.115, 0.255, 0.480, 0.775, 0.945, 1],
+  sat: [1.02, 1.12, 1.04],
+  tintS: [0.018, 0.002], tintM: [0.008, 0], tintH: [0, 0],
+  vig: [0.34, 0.34],
 };
 // Beat 13 (1964 flashback): lifted warm blacks, muted saturation, sepia split tone, vintage vignette
 export const GRADE_FLASHBACK: GradeParams = {
-  ky: [0.04, 0.12, 0.28, 0.53, 0.78, 0.91, 0.96],
-  sat: [0.50, 0.54, 0.60],
-  tintS: [-0.030, 0.022], tintM: [-0.036, 0.026], tintH: [-0.024, 0.016],
-  vig: [0.32, 0.34],
+  ky: [0.055, 0.165, 0.360, 0.620, 0.840, 0.940, 0.985],
+  sat: [0.52, 0.56, 0.62],
+  tintS: [-0.028, 0.020], tintM: [-0.034, 0.024], tintH: [-0.022, 0.015],
+  vig: [0.28, 0.38],
 };
 
 export type GradeLightKey = "day" | "golden" | "night" | "flashback";
