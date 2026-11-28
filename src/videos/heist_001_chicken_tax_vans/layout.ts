@@ -29,7 +29,20 @@ export const LOC = {
   CUSTOMS: [62, DOCK_Y, 20] as V3,
   /** small customs office desk (inside/next to the booth) for the settlement beat */
   DESK: [66, DOCK_Y, 24] as V3,
+  /** the van the officer inspects in beats 10-11 (world parks ramp van vans[1] here from beat 10, nose toward +x) */
+  INSPECT_VAN: [57.5, DOCK_Y, 19.8] as V3,
+  /** beat 13 1964 flashback: an EMPTY, isolated spot far from the harbour set (nothing else may be built near it);
+   *  cast puts the sepia card here, world gives it a plain warm backdrop, cam frames it. */
+  FLASHBACK: [400, DOCK_Y, 400] as V3,
 } as const;
+
+// ---------------- seat pile envelope (mat builds inside it; char and cam build around it) ----------------
+/** the pile is a heap of 40 bench seats inside a circle of PILE_R around LOC.PILE, never taller than PILE_TOP_Y.
+ *  The top must have a roughly flat seat cushion at PILE_TOP_Y right over LOC.PILE for the beat-14 chicken. */
+export const PILE_R = 1.8;
+export const PILE_TOP_Y = DOCK_Y + 1.6;
+/** anything that must stay visible next to the pile (Brock in beats 7-9) stands at least this far from LOC.PILE, camera side */
+export const PILE_CLEAR = PILE_R + 0.6;
 
 // ---------------- props/handles the world must expose (mat box builds them, world/cast animate them) ----------------
 // build.ts (mat box) exports  buildPort(kit: Kit): PortSet.  world.ts (world box) calls it once, adds set.root to the
@@ -90,10 +103,10 @@ const NOTE: Record<number, [keyof typeof LOC, Who[], string]> = {
   7: ["PILE", ["brock"], "Allegation: Brock leans on the pile, laughs. Golden light."],
   8: ["PILE", ["brock"], "Mystery: Brock stern to camera, push-in, light drops toward dusk."],
   9: ["PILE", ["brock"], "YOU SEE (night starts on 'You'): Brock pushes the aviators up (shock); fx price tags 25% / 2.5% swing in."],
-  10: ["CUSTOMS", ["officer"], "Mechanism: officer peeks into a van's back seat with a clipboard; fx stamp on the clipboard."],
+  10: ["INSPECT_VAN", ["officer"], "Mechanism: officer peeks into a van's back seat with a clipboard; fx stamp on the clipboard."],
   11: ["CUSTOMS", ["brock"], "Analogy: Brock card swaps suit -> pajamas."],
   12: ["DESK", ["brock", "officer"], "Consequence: ledger slam (kick), a stack of cash slides across the desk; Brock nervous."],
-  13: ["CUSTOMS", ["chicken1964"], "Payoff: 1964 flashback card: a chicken in a crate behind a customs line (crossfade in)."],
+  13: ["FLASHBACK", ["chicken1964"], "Payoff: 1964 flashback card at LOC.FLASHBACK: a chicken in a crate behind a customs line (crossfade in and out)."],
   14: ["PILE", ["chicken"], "Twist: slow push-in on a single chicken standing on the seat pile; cut to black on the last word 'chicken'."],
 };
 export const SHOTS: ShotDef[] = BEATS.map((b) => ({ id: b.id, a: b.a, b: b.b, light: b.id === 13 ? "flashback" : b.light, loc: NOTE[b.id][0], cast: NOTE[b.id][1], note: NOTE[b.id][2] }));
@@ -118,3 +131,6 @@ export const SLAM_LEDGER = () => findWord("manipulation", 0, 12);
 /** the lone chicken cluck after the last word; picture holds until TOTAL */
 export const CLUCK_AT = () => WORDS_END() + 1;
 const WORDS_END = () => BEATS[BEATS.length - 1].b - 8;
+
+/** vans[1] is parked at LOC.INSPECT_VAN (nose +x, rear seat IN) from the start of beat 10 to the end; before that it is a ramp van */
+export const inspectVanFrom = () => SHOTS[9].a;
